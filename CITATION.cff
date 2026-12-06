@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use ClouDens or this replication package in your research, please cite the paper below."
+title: "ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring (replication package)"
+type: software
+license: MIT
+repository-code: "https://github.com/doanthihoaithu/cloudens"
+keywords:
+  - anomaly detection
+  - cloud monitoring
+  - graph neural networks
+  - spatio-temporal forecasting
+  - AIOps
+authors: &authors
+  - family-names: Doan
+    given-names: Thu T. H.
+  - family-names: Islam
+    given-names: Mohammad Saiful
+  - family-names: Miranskyy
+    given-names: Andriy
+  - family-names: Nguyen
+    given-names: Ngoc-Thanh
+  - family-names: Heldal
+    given-names: Rogardt
+  - family-names: Pelliccione
+    given-names: Patrizio
+preferred-citation:
+  type: article
+  title: "ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"
+  authors: *authors
+  journal: "IEEE Transactions on Network and Service Management"
+  year: 2026
+  notes: "Accepted, to appear. Preprint: arXiv:2607.18127"
+  url: "https://arxiv.org/abs/2607.18127"
+identifiers:
+  - type: url
+    value: "https://arxiv.org/abs/2607.18127"
+    description: "arXiv preprint"

@@ -4,7 +4,8 @@
 [![arXiv](https://img.shields.io/badge/arXiv-2607.18127-b31b1b.svg)](https://arxiv.org/abs/2607.18127)
 [![paper PDF](https://img.shields.io/badge/paper-PDF-red.svg)](paper/ClouDens_TNSM2026.pdf)
 [![dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.5281%2Fzenodo.14062900-blue.svg)](https://doi.org/10.5281/zenodo.14062900)
-![python](https://img.shields.io/badge/python-3.12.2-blue.svg)
+![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)
+[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, accepted for publication in **IEEE Transactions on Network and Service Management (TNSM)**. The accepted manuscript is in [`paper/ClouDens_TNSM2026.pdf`](paper/ClouDens_TNSM2026.pdf).
 
@@ -355,9 +356,13 @@ The export buttons save each figure under the file name used in the manuscript (
 - Train all models / subsets you intend to ensemble before running the ensemble scripts.
 
 
+## License
+
+The code is released under the [MIT License](LICENSE). The IBM Cloud Telemetry Dataset is distributed separately on [Zenodo](https://doi.org/10.5281/zenodo.14062900) under its own terms.
+
 ## Citation
 
-If you use ClouDens or this replication package in your research, please cite our paper (accepted at IEEE TNSM):
+If you use ClouDens or this replication package in your research, please cite our paper (accepted at IEEE TNSM); GitHub's *Cite this repository* button gives the same entry from [`CITATION.cff`](CITATION.cff):
 
 ```bibtex
 @article{doan2026cloudens,
