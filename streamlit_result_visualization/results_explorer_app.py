@@ -4,7 +4,11 @@ Streamlit explorer of grid-search results, two pages showing the same views:
     which can be saved as one merged file;
   • Merged file: a merged file (from merged_results/ or uploaded), e.g. merged on the HPC server with
         python streamlit_result_visualization/grid_results.py trained_models_log1p
-    and copied to a PC: no results folder needed.
+    and copied to a PC: no results folder needed;
+  • Time series: the mean test time series of a subset with the chosen anomalies annotated
+    (plot_only_time_series of src/plot_figures.py, 6.5 in wide), from the raw data cached under data/massaged/,
+    and the scores of the models of likelihood_scores/ around those anomalies
+    (plot_detected_anomalies_for_specific_periods).
 See grid_results.py for the folder layout and the merged files.
 
 Run from the project root:
@@ -25,8 +29,17 @@ import sys
 from datetime import datetime
 
 import altair as alt
+import matplotlib.dates as mdates
+import matplotlib.patches as mpatches
+import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import streamlit as st
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.ticker import MaxNLocator
+from omegaconf import OmegaConf
 from PIL import Image
 
 from grid_results import (PROJECT_ROOT, TAG_COLUMNS, MERGED_DIR, MERGED_SUFFIXES, IGNORED_MODEL_FAMILIES,
@@ -1124,7 +1137,8 @@ def latency_legend_groups(runs, family_scale):
     patterns = subset_patterns(subsets)
     colors = family_colors(family_scale)
     families = sorted(runs['model_family'].dropna().unique())
-    groups = [('Model family', [(f, colors.get(f, NO_FAMILY_COLOR), 'solid') for f in families]),
+    family_names = {'A3TGCN': 'A3T-GCN', 'AnomalyTransformer': 'Anom.Trans.'}   # as in the paper text
+    groups = [('Model family', [(family_names.get(f, f), colors.get(f, NO_FAMILY_COLOR), 'solid') for f in families]),
               ('Subset', [(s, LEGEND_SYMBOL_COLOR, patterns[s]) for s in subsets])]
     if len(windows) > 1:
         tints = dict(zip(windows, window_tints(len(windows))))
@@ -1858,6 +1872,9 @@ ENSEMBLE_DIR = MERGED_DIR / 'ensemble_subsets'
 ENSEMBLE_SOURCES = {'Exact (ensemble_results.csv)': 'ensemble_results.csv',
                     'Preview (window_union_preview.csv)': 'window_union_preview.csv'}
 ENSEMBLE_SELECTIONS = {'train_valid': 'Train + valid NAB Low FN (no test label)', 'test': 'Test NAB Low FN (oracle)'}
+# Defaults of the tab: the settings of the ensemble figures of the paper (Figs. 9-10), each used only when available
+ENSEMBLE_DEFAULTS = {'folder': 'ensemble_subsets_topk_mean_p99.7', 'selection': 'test', 'score_normalization': 'per_node',
+                     'threshold_type': 'percentile', 'window': 30}
 ENSEMBLE_VOTES = {'any': 'Any (OR)', 'majority': 'Majority'}   # src/ensemble_subsets.py VOTES
 ENSEMBLE_KEY = ['post_processing_strategy', 'threshold_type']
 # Measures of each source: name -> (column, axis title, number format)
@@ -1940,17 +1957,21 @@ DETECTION_JITTER = 0.5   # width of the random spread of the dots around their (
 # One fixed, clearly distinct color per number of subsets (Okabe-Ito, colorblind-safe), the same whatever is
 # filtered out; one subset (the reference) in grey
 DETECTION_FIGURE_WIDTH_INCHES = 6.5   # the detected anomalies against NAB figure, whatever its number of panels
-DETECTION_X_TITLE = 'Detected anomaly windows'
+DETECTION_X_TITLE = 'Number of detected anomaly windows'
+DETECTION_X_TICK_STEP = 2   # a label every this many detected windows (was every 5)
+DETECTION_X_TICK_DECREASE = 3   # their labels this much smaller than the other ticks, to fit
+DETECTION_PANEL_ASPECT = 0.5   # height / width of its panels (was 0.75): a shorter figure
 DETECTION_FONT_SIZE_INCREASE = FONT_SIZE_INCREASE + 3   # its text larger than in the other figures
 DETECTION_TITLE_SPACE = 51   # its y title (of the rows) on the left, measured
 DETECTION_TICK_SPACE = 3     # the y ticks of each panel (marks and padding), measured, plus
 DETECTION_CHAR = 0.55        # their labels (the longest), a character this many font sizes wide
+DETECTION_LEGEND_OFFSET = 4   # between its legends and the panels (Vega default 18)
 DETECTION_LEGEND_PADDING = 4   # between the entries of its legends (default 10): both side by side fit its width
 SIZE_COLORS = {1: '#7f7f7f', 2: '#0072B2', 3: '#E69F00', 4: '#009E73', 5: '#CC79A7', 6: '#56B4E9', 7: '#000000',
                8: '#D55E00'}
 
 
-def ensemble_detection_chart(combos, column, title, fmt):
+def ensemble_detection_chart(combos, column, title, fmt, share_y=True):
     """
     NAB score of every combination against its detected anomaly windows, colored by its number of subsets and
     shaped by its vote, one panel per model (column) and scoring · window (row); the best combination of each
@@ -1968,18 +1989,22 @@ def ensemble_detection_chart(combos, column, title, fmt):
     color = alt.Color('size:O', title='Subsets', sort=sizes, scale=alt.Scale(
         domain=sizes, range=[SIZE_COLORS.get(s, NO_FAMILY_COLOR) for s in sizes]),
                       legend=alt.Legend(orient='top', strokeColor='transparent', symbolOpacity=1,
-                                        columnPadding=DETECTION_LEGEND_PADDING))
+                                        columnPadding=DETECTION_LEGEND_PADDING, offset=DETECTION_LEGEND_OFFSET))
     shape = alt.Shape('vote_name:N', title='Vote', sort=votes, scale=alt.Scale(
         domain=votes, range=[VOTE_SHAPES[v] for v in votes]),
                       legend=alt.Legend(orient='top', labelLimit=0, strokeColor='transparent', symbolOpacity=1,
                                         symbolFillColor=LEGEND_SYMBOL_COLOR, symbolStrokeColor=LEGEND_SYMBOL_COLOR,
                                         symbolDash=[1, 0], symbolStrokeWidth=0,   # not the dash of the best lines
-                                        columnPadding=DETECTION_LEGEND_PADDING))
+                                        columnPadding=DETECTION_LEGEND_PADDING, offset=DETECTION_LEGEND_OFFSET))
+    # The x ticks of all the layers (a layer without them reset the values): a label every DETECTION_X_TICK_STEP
+    x_axis = alt.Axis(values=list(range(0, int(data['windows_detected'].max()) + 1, DETECTION_X_TICK_STEP)),
+                      format='d', tickSize=3, labelPadding=2, domain=False, labelOverlap=False,
+                      labelFontSize=TICK_FONT_SIZE + DETECTION_FONT_SIZE_INCREASE - DETECTION_X_TICK_DECREASE)
     y = alt.Y(f'{column}:Q', title=None, scale=alt.Scale(zero=False, nice=False, padding=6),   # title: of the rows
               axis=alt.Axis(tickSize=3, labelPadding=2, domain=False))
     dots = alt.Chart().mark_point(size=22, opacity=0.5, filled=True).encode(
         x=alt.X('detected_jitter:Q', title=None, scale=alt.Scale(nice=False, padding=6),   # title: below the figure
-                axis=alt.Axis(tickMinStep=1, format='d', tickSize=3, labelPadding=2, domain=False)),
+                axis=x_axis),
         y=y, color=color, shape=shape,
         tooltip=['model', 'scoring', 'window', 'vote_name', 'size', 'combination',
                  alt.Tooltip('windows_detected:Q', title='Detected anomaly windows'),
@@ -1989,11 +2014,11 @@ def ensemble_detection_chart(combos, column, title, fmt):
         rank='row_number()', sort=[alt.SortField(column, order='descending')],
         groupby=['model', 'row', 'vote_name', 'size']).transform_filter(alt.datum.rank == 1)
     best_line = best.mark_line(color=LEGEND_SYMBOL_COLOR, strokeWidth=1, opacity=0.7).encode(
-        x='windows_detected:Q', y=f'{column}:Q', order='size:O', detail='vote_name:N',
+        x=alt.X('windows_detected:Q', axis=x_axis), y=f'{column}:Q', order='size:O', detail='vote_name:N',
         strokeDash=alt.StrokeDash('vote_line:N', sort=votes, legend=None,
                                   scale=alt.Scale(domain=votes, range=[[1, 0], [1, 0], [4, 2]][:len(votes)])))
     best_dots = best.mark_point(size=60, filled=True, opacity=1, stroke='black', strokeWidth=0.8).encode(
-        x='windows_detected:Q', y=f'{column}:Q', color=color, shape=shape,
+        x=alt.X('windows_detected:Q', axis=x_axis), y=f'{column}:Q', color=color, shape=shape,
         tooltip=['model', 'scoring', 'window', 'vote_name', 'size', 'combination',
                  alt.Tooltip('windows_detected:Q', title='Detected anomaly windows'),
                  alt.Tooltip('nab_fp:Q', title='NAB false positives'), alt.Tooltip(f'{column}:Q', title=title, format=fmt)])
@@ -2003,17 +2028,19 @@ def ensemble_detection_chart(combos, column, title, fmt):
     tick_chars = max(len(f'{v:,.0f}') for v in (data[column].min(), data[column].max()))
     tick_space = DETECTION_TICK_SPACE + DETECTION_CHAR * (
         TICK_FONT_SIZE + DETECTION_FONT_SIZE_INCREASE - Y_TICK_FONT_SIZE_DECREASE) * tick_chars
-    width = (DETECTION_FIGURE_WIDTH_INCHES * POINTS_PER_INCH - DETECTION_TITLE_SPACE
-             - PANEL_SPACING * (len(models) - 1)) / len(models) - tick_space
+    # share_y: the y ticks on the left panel only (one tick space), else on every panel
+    width = (DETECTION_FIGURE_WIDTH_INCHES * POINTS_PER_INCH - DETECTION_TITLE_SPACE - tick_space * share_y
+             - PANEL_SPACING * (len(models) - 1)) / len(models) - tick_space * (not share_y)
     # Rows (scoring · window) without labels, in the order of the filters (scoring, then window). The axis titles
     # once for all the panels (repeated on each, they overlapped): y as the title of the rows, x below the figure
-    chart = alt.layer(dots, best_line, best_dots, data=data).properties(width=width, height=width * 0.75).facet(
+    chart = alt.layer(dots, best_line, best_dots, data=data).properties(width=width,
+                                                                        height=width * DETECTION_PANEL_ASPECT).facet(
         row=alt.Row('row:N', title=title, sort=rows, header=alt.Header(labels=False, titleFontWeight='bold',
                                                                         titleFontSize=AXIS_LABEL_FONT_SIZE + DETECTION_FONT_SIZE_INCREASE)),
         column=alt.Column('model:N', title=None, sort=models), spacing=PANEL_SPACING).properties(
         title=alt.TitleParams(DETECTION_X_TITLE, orient='bottom', anchor='middle',
                               fontSize=AXIS_LABEL_FONT_SIZE + DETECTION_FONT_SIZE_INCREASE)
-    ).resolve_axis(y='independent')   # y ticks on every panel, its scale shared by all of them
+    ).resolve_axis(y='shared' if share_y else 'independent')   # y ticks on the left panel / every panel (one scale)
     return paper_style(chart, increase=DETECTION_FONT_SIZE_INCREASE)
 
 
@@ -2054,15 +2081,17 @@ def render_ensemble_comparison(combos, sources):
     col_selection, col_normalization, col_window, col_threshold, col_vote = st.columns(5)
     selections = [s for s in ENSEMBLE_SELECTIONS if s in set(combos['selection'])]
     selection = col_selection.selectbox('Setting of each subset chosen on', selections,
-                                        format_func=ENSEMBLE_SELECTIONS.get, key='ensemble_cmp_selection')
+                                        format_func=ENSEMBLE_SELECTIONS.get, key='ensemble_cmp_selection',
+                                        index=default_index(selections, ENSEMBLE_DEFAULTS['selection']))
     normalizations = sorted(combos['score_normalization'].unique())
     normalization = col_normalization.selectbox('Score normalization', normalizations, key='ensemble_cmp_normalization',
-                                                index=default_index(normalizations, 'global'))
+                                                index=default_index(normalizations, ENSEMBLE_DEFAULTS['score_normalization']))
     windows = sorted(combos['window'].unique())
-    window = col_window.selectbox('Window size', windows, key='ensemble_cmp_window', index=default_index(windows, 6))
+    window = col_window.selectbox('Window size', windows, key='ensemble_cmp_window',
+                                index=default_index(windows, ENSEMBLE_DEFAULTS['window']))
     threshold_types = sorted(combos['threshold_type'].unique())
     threshold_type = col_threshold.selectbox('Threshold type', threshold_types, key='ensemble_cmp_threshold',
-                                             index=default_index(threshold_types, 'percentile'))
+                                             index=default_index(threshold_types, ENSEMBLE_DEFAULTS['threshold_type']))
     votes = [v for v in ENSEMBLE_VOTES if v in set(combos['vote'])]
     vote = col_vote.selectbox('Vote', votes, format_func=ENSEMBLE_VOTES.get, key='ensemble_cmp_vote')
     part = combos[(combos['selection'] == selection) & (combos['score_normalization'] == normalization)
@@ -2180,7 +2209,9 @@ def render_subset_ensembles(family_scale):
     ensemble_dir = ENSEMBLE_DIR
     if len(folders) > 1:
         ensemble_dir = st.selectbox(
-            'Ensemble folder', folders, index=folders.index(ENSEMBLE_DIR) if ENSEMBLE_DIR in folders else 0,
+            'Ensemble folder', folders,
+            index=next((i for i, d in enumerate(folders) if d.name == ENSEMBLE_DEFAULTS['folder']),
+                       folders.index(ENSEMBLE_DIR) if ENSEMBLE_DIR in folders else 0),
             format_func=lambda d: d.name + (' (best setting of each subset)' if d == ENSEMBLE_DIR else
                                             ' (fixed: ' + d.name.removeprefix(ENSEMBLE_DIR.name + '_') + ')'),
             key='ensemble_folder', help='Fixed: the settings of every subset and model chosen among those with this '
@@ -2214,11 +2245,16 @@ def render_subset_ensembles(family_scale):
                                            key='ensemble_models')
     selections = [s for s in ENSEMBLE_SELECTIONS if s in set(combos['selection'])]
     selection = col_select.selectbox('Setting of each subset chosen on', selections, format_func=ENSEMBLE_SELECTIONS.get,
+                                     index=selections.index(ENSEMBLE_DEFAULTS['selection'])
+                                     if ENSEMBLE_DEFAULTS['selection'] in selections else 0,
                                      key='ensemble_selection',
                                      help='Best grid-search setting of each subset within the scoring strategy and '
                                           'threshold type. On the test split, the results are an oracle.')
     normalizations = sorted(combos['score_normalization'].unique())
-    normalization = col_norm.segmented_control('Score normalization', normalizations, default=normalizations[0],
+    normalization = col_norm.segmented_control('Score normalization', normalizations,
+                                               default=ENSEMBLE_DEFAULTS['score_normalization']
+                                               if ENSEMBLE_DEFAULTS['score_normalization'] in normalizations
+                                               else normalizations[0],
                                                required=True, key='ensemble_normalization')
     votes = [v for v in ENSEMBLE_VOTES if v in set(combos['vote'])]
     chosen_votes = col_vote.segmented_control(
@@ -2232,11 +2268,13 @@ def render_subset_ensembles(family_scale):
         format_func=lambda s: STRATEGY_SHORT_NAMES.get(s, s), key='ensemble_strategies')
     threshold_types = sorted(combos['threshold_type'].unique())
     chosen_thresholds = col_threshold.segmented_control(
-        'Threshold type', threshold_types, default=threshold_types, selection_mode='multi',
+        'Threshold type', threshold_types, selection_mode='multi',
+        default=[t for t in threshold_types if t == ENSEMBLE_DEFAULTS['threshold_type']] or threshold_types,
         key='ensemble_threshold_types') or threshold_types
     chosen_scorings = [ensemble_scoring_label(s, t) for s in chosen_strategies for t in chosen_thresholds]
     windows = sorted(combos['window'].unique())
-    chosen_windows = col_window.multiselect('Windows', windows, default=windows, key='ensemble_windows')
+    chosen_windows = col_window.multiselect('Windows', windows, key='ensemble_windows',
+                                            default=[w for w in windows if w == ENSEMBLE_DEFAULTS['window']] or windows)
     sizes = sorted(combos['size'].unique())
     chosen_sizes = col_size.multiselect('Subsets per ensemble', sizes, default=sizes, key='ensemble_sizes')
     measures = ENSEMBLE_MEASURES[path.name]
@@ -2273,8 +2311,11 @@ def render_subset_ensembles(family_scale):
                    'subsets (dashed: majority vote). Up and right: more anomalies detected and a better NAB score. '
                    'Rows: the scoring strategies · threshold types (and windows) in the order of the filters, '
                    'e.g. LF · absolute above LF · percentile.')
+        share_y = st.toggle('Share y axis', value=True, key='ensemble_detections_share_y',
+                            help='The y ticks on the left panel only (the scale is shared either way).')
         detection_chart = ensemble_detection_chart(pd.concat([shown[shown['size'] > 1], alone.assign(vote=ALONE)]),
-                                                   nab_column, f'{nab_measure} (normalized)', '.2f')
+                                                   nab_column, nab_measure, '.2f',   # y title: the measure alone
+                                                   share_y)
         st.altair_chart(detection_chart, width='content')
         export_buttons(detection_chart, f'subset_ensembles_detected_vs_{nab_column}_{selection}_{normalization}_'
                                         f'{votes_tag}', 'ensemble_detections',
@@ -2351,6 +2392,462 @@ def render_subset_ensembles(family_scale):
         st.caption('Comparison table (Table IV): choose the exact results (ensemble_results.csv).')
 
 
+# ── Imputation heatmap ────────────────────────────────────────────────────────
+# Model x imputation x window size x measure, one heatmap per measure (rows) and subset (columns), as
+# src/plot_imputation_heatmap_windows.py (figures/imputation_heatmap_windows.pdf of the paper)
+
+THRESHOLD_FREE_COLUMNS = ('test_auc_pr', 'test_vus_pr')   # computed on the scores themselves: no setting to pick
+IMPUTATION_ORDER = ['zero', 'mean', 'median']
+HEATMAP_DEFAULT_MEASURES = ('VUS-PR', NAB_STANDARD, NAB_LOW_FN)
+HEATMAP_DEFAULT_SUBSETS = ('no_group_4xx_count', 'no_group_5xx_count')
+HEATMAP_GAP = 1
+HEATMAP_FIGURE_WIDTH_INCHES = 6.5   # the heatmap, interactive (points) and exported (matplotlib), whatever its content
+HEATMAP_FIGURE_WIDTH = HEATMAP_FIGURE_WIDTH_INCHES * POINTS_PER_INCH
+HEATMAP_LABEL_CHAR_WIDTH = 6.2   # the model labels (10 px), estimated per character
+HEATMAP_SUBSET_SPACING = 14
+HEATMAP_FACET_SPACING = 4
+HEATMAP_ROW_HEIGHT = 24   # a model of the interactive heatmap (px): its label on two lines
+HEATMAP_MODEL_FONT_SIZE = 6   # the model labels of the exported heatmap, on two lines
+HEATMAP_MODEL_LINE_SPACING = 0.9
+HEATMAP_VALUE_FONT_SIZE = 4.8   # the values in the cells of the exported heatmap (pt)
+CLOUDENS_PREFIX = 'ClouDens-'
+# The y labels of the interactive heatmap: 'ClouDens-<base backbone>' on two lines (Vega: an array is a multi-line label)
+HEATMAP_TWO_LINE_LABEL_EXPR = (f"indexof(datum.label, '{CLOUDENS_PREFIX}') == 0 ? "
+                               f"['{CLOUDENS_PREFIX}', substring(datum.label, {len(CLOUDENS_PREFIX)})] : datum.label")   # empty column between two imputation strategies
+# Always taken from the picked thresholded setting: the NAB scores and its detections (the scatter plot)
+DETECTION_VALUE_COLUMNS = ['standard_normalized', 'reward_fn_normalized', 'nab_tp', 'nab_fp']
+DETECTION_LABELS = {'nab_tp': 'Detected anomalies', 'nab_fp': 'False positives'}
+IMPUTATION_COLORS = {'zero': '#4c78a8', 'mean': '#f58518', 'median': '#54a24b'}
+MPL_MARKERS = {'circle': 'o', 'square': 's', 'triangle-up': '^', 'diamond': 'D', 'cross': 'P', 'triangle-down': 'v'}
+
+
+def model_point_styles(model_folders, family_scale):
+    """{model folder: (color, shape)}: the color of its model family (as in the other tabs), the variants of a
+    family (e.g. BigST, BigST*, BigST-ctx, BigST-ctx*) told apart by their point shape (STRATEGY_SHAPES), in the
+    order of the results table."""
+    colors = family_colors(family_scale)
+    styles, rank = {}, {}
+    for folder in sorted(model_folders, key=model_order_key):
+        family = model_family(folder)
+        k = rank.get(family, 0)
+        rank[family] = k + 1
+        styles[folder] = (colors.get(family, NO_FAMILY_COLOR), STRATEGY_SHAPES[k % len(STRATEGY_SHAPES)])
+    return styles
+
+
+def imputation_heatmap_values(results, subsets, models, fills, windows, measure_columns, score_strategy,
+                              threshold_strategy, score_normalization, topk, percentile, select_by):
+    """One value per (subset, model, fill_nan, window) and measure: the threshold-free measures (AUC-PR, VUS-PR)
+    of score_strategy (one value per run); the others of the threshold_strategy setting with the best select_by
+    (e.g. the LF windows with the highest Low-FN NAB, as Table III of the paper), all of them from that same row.
+    score_normalization and the percentile threshold are fixed: the same for every cell."""
+    keys = ['subset', 'model_folder', 'fill_nan', 'window']
+    rows = results[results['subset'].isin(subsets) & results['model_folder'].isin(models) &
+                   results['fill_nan'].isin(fills) & results['window'].isin(windows) &
+                   (results['score_normalization'] == score_normalization)]
+    parts = []
+    free = [c for c in measure_columns if c in THRESHOLD_FREE_COLUMNS]
+    if free:
+        scored = rows[rows['post_processing_strategy'] == score_strategy]
+        parts.append(scored.groupby(keys)[free].first())
+    thresholded = list(dict.fromkeys([c for c in measure_columns if c not in THRESHOLD_FREE_COLUMNS] +
+                                      [c for c in DETECTION_VALUE_COLUMNS if c in rows]))
+    if thresholded:
+        picked = rows[rows['post_processing_strategy'] == threshold_strategy]
+        if topk != ANY:
+            picked = picked[picked['topk'] == topk]
+        picked = picked[(picked['threshold_type'] == 'percentile') & (picked['anomaly_threshold'] == percentile)]
+        picked = picked.dropna(subset=[select_by])
+        if not picked.empty:
+            best = picked.loc[picked.groupby(keys)[select_by].idxmax()]
+            values = best.set_index(keys)[thresholded]
+            for c in ('nab_tp', 'nab_fp'):
+                if c in values:
+                    values[c] = pd.to_numeric(values[c], errors='coerce')
+            parts.append(values)
+    return pd.concat(parts, axis=1) if parts else pd.DataFrame()
+
+
+def detection_scatter_figure(values, subsets, color_by, short_names, family_scale, jitter=0.18):
+    """NAB score (rows: Standard, Low FN) against the number of detected anomaly windows (NAB TP) of every cell of the
+    heatmap (subset x model x imputation x window: the same picked setting), a column per subset; colors by color_by
+    (fill_nan, model_folder or window). Each panel titled with its Pearson r and Spearman rho. The detected counts
+    are integers: the points are spread horizontally (jitter) so that they do not hide each other."""
+    data = values.reset_index()
+    nab_rows = [(c, n) for n, (c, _, _) in MEASURES.items() if c in ('standard_normalized', 'reward_fn_normalized')
+                and c in data]
+    fig = Figure(figsize=(3.4 * len(subsets) + 1.6, 2.5 * len(nab_rows)))
+    axes = fig.subplots(len(nab_rows), len(subsets), squeeze=False, sharex=True)
+    categories = list(dict.fromkeys(data[color_by].tolist()))
+    if color_by == 'fill_nan':
+        categories = sorted(categories, key=lambda f: IMPUTATION_ORDER.index(f) if f in IMPUTATION_ORDER else 99)
+        colors = {c: IMPUTATION_COLORS.get(c, NO_FAMILY_COLOR) for c in categories}
+        markers = {c: 'o' for c in categories}
+    elif color_by == 'model_folder':   # family colors, the variants of a family by their marker
+        categories = sorted(categories, key=model_order_key)
+        styles = model_point_styles(categories, family_scale)
+        colors = {c: styles[c][0] for c in categories}
+        markers = {c: MPL_MARKERS.get(styles[c][1], 'o') for c in categories}
+    else:
+        if color_by == 'window':
+            categories = sorted(categories, key=float)
+        palette = ['#4c78a8', '#f58518', '#54a24b', '#e45756', '#72b7b2', '#b279a2', '#eeca3b', '#9d755d', '#ff9da6',
+                   '#bab0ac']
+        colors = {c: palette[i % len(palette)] for i, c in enumerate(categories)}
+        markers = {c: 'o' for c in categories}
+    rng = np.random.default_rng(0)
+    for r, (column, name) in enumerate(nab_rows):
+        for c, subset in enumerate(subsets):
+            ax = axes[r][c]
+            part = data[(data['subset'] == subset)].dropna(subset=['nab_tp', column])
+            for category in categories:
+                points = part[part[color_by] == category]
+                x = points['nab_tp'] + rng.uniform(-jitter, jitter, len(points))
+                ax.scatter(x, points[column], s=14, color=colors[category], marker=markers[category], alpha=0.75,
+                           edgecolors='white', linewidths=0.4)
+            if len(part) > 2 and part['nab_tp'].nunique() > 1:
+                pearson = part['nab_tp'].corr(part[column])
+                spearman = part['nab_tp'].corr(part[column], method='spearman')
+                slope, intercept = np.polyfit(part['nab_tp'], part[column], 1)
+                xs = np.array([part['nab_tp'].min(), part['nab_tp'].max()])
+                ax.plot(xs, slope * xs + intercept, color='#555555', lw=0.9, ls='--')
+                stats = f'r = {pearson:.2f}, ρ = {spearman:.2f}, n = {len(part)}'
+            else:
+                stats = f'n = {len(part)}'
+            subset_label = short_subset_name(subset) if short_names else subset
+            ax.set_title(f'{subset_label}\n{stats}', fontsize=7.5)
+            ax.axhline(0, color='#999999', lw=0.5, ls=':')
+            ax.grid(True, color='#e5e5e5', lw=0.4)
+            ax.tick_params(labelsize=6.5)
+            ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+            if c == 0:
+                ax.set_ylabel(name, fontsize=7)
+            if r == len(nab_rows) - 1:
+                ax.set_xlabel(DETECTION_LABELS['nab_tp'], fontsize=7)
+    labels = {c: (short_model_name(c) if color_by == 'model_folder' and short_names else
+                  str(c).capitalize() if color_by == 'fill_nan' else f'w = {c}' if color_by == 'window' else str(c))
+              for c in categories}
+    handles = [Line2D([], [], ls='', marker=markers[c], ms=5, color=colors[c]) for c in categories]
+    fig.legend(handles, [labels[c] for c in categories], loc='center left', bbox_to_anchor=(1.0, 0.5),
+               frameon=False, fontsize=7, title=DIMENSIONS[color_by], title_fontsize=7.5)
+    fig.tight_layout()
+    return fig
+
+
+def two_line_model_label(label):
+    """'ClouDens-<base backbone>' on two lines ('ClouDens-' then the backbone), the other labels as they are."""
+    return label.replace(CLOUDENS_PREFIX, CLOUDENS_PREFIX + '\n', 1) if label.startswith(CLOUDENS_PREFIX) else label
+
+
+def heatmap_cell_text(value, column):
+    """At most 4 characters, to fit a cell: .123 for the threshold-free scores, NAB with one decimal below 10 in
+    absolute value and none above (-12, not -12.2)."""
+    if column in THRESHOLD_FREE_COLUMNS:
+        text = f'{value:.3f}'
+        return text.replace('0.', '.', 1) if value >= 0 else text
+    text = f'{value:.1f}' if abs(value) < 9.95 else f'{value:.0f}'
+    return text[1:] if text in ('-0.0', '-0') else text   # a small negative value rounded to zero: no sign
+
+
+def square_cells(fig, axes, n_rows, n_columns, passes=3):
+    """Sets the height of fig (its width kept, laid out by its layout engine) so that the cells of the heatmaps of
+    axes (n_rows x n_columns each) are square: their width is given by the figure width, their height follows."""
+    canvas = FigureCanvasAgg(fig)
+    for _ in range(passes):
+        canvas.draw()
+        box = axes.flat[0].get_window_extent()
+        width, height = fig.get_size_inches()
+        cell = box.width / fig.dpi / n_columns
+        excess = box.height / fig.dpi - cell * n_rows   # of each row of heatmaps
+        if abs(excess) < 0.005:
+            break
+        fig.set_size_inches(width, height - excess * axes.shape[0])
+
+
+def imputation_heatmap_figure(values, subsets, models, fills, windows, measures, short_names, show_numbers,
+                              one_column=False):
+    """Heatmaps of values (imputation_heatmap_values): a row of them per measure, a column per subset (one_column:
+    all of them stacked, measure by measure, in a figure COLUMN_FIGURE_WIDTH_INCHES wide); rows = models,
+    columns = window sizes grouped by imputation strategy, each heatmap with its own color scale."""
+    panels = [(measure, subset) for measure in measures for subset in subsets]
+    n_rows, n_cols = (len(panels), 1) if one_column else (len(measures), len(subsets))
+    block = len(windows) + HEATMAP_GAP
+    n_cells = len(fills) * block - HEATMAP_GAP
+    fig = Figure(figsize=(COLUMN_FIGURE_WIDTH_INCHES if one_column else HEATMAP_FIGURE_WIDTH_INCHES,
+                          (0.23 if one_column else 0.27) * len(models) * n_rows + 0.75 * n_rows),
+                 layout='constrained')   # exactly that wide (exported without a tight bbox)
+    fig.get_layout_engine().set(w_pad=0.02, h_pad=0.04, wspace=0.02, hspace=0.06)
+    axes = fig.subplots(n_rows, n_cols, squeeze=False, sharey=True)
+    model_labels = [two_line_model_label(short_model_name(m) if short_names else m) for m in models]
+    for p, (measure, subset) in enumerate(panels):
+        column = MEASURES[measure][0]
+        r, c = divmod(p, n_cols)
+        ax = axes[r][c]
+        grid = np.full((len(models), n_cells), np.nan)
+        for i, model in enumerate(models):
+            for k, fill in enumerate(fills):
+                for j, window in enumerate(windows):
+                    key = (subset, model, fill, window)
+                    if column in values and key in values.index:
+                        grid[i, k * block + j] = values.at[key, column]
+        image = ax.imshow(np.ma.masked_invalid(grid), cmap='Blues', aspect='auto')
+        bar = fig.colorbar(image, ax=ax, fraction=0.035, pad=0.015)
+        bar.ax.tick_params(labelsize=5.5, length=2)
+        bar.outline.set_visible(False)
+        if show_numbers and np.isfinite(grid).any():
+            low, high = np.nanmin(grid), np.nanmax(grid)
+            for (i, j), value in np.ndenumerate(grid):
+                if np.isfinite(value):
+                    dark = (value - low) / (high - low + 1e-12) > 0.6
+                    ax.text(j, i, heatmap_cell_text(value, column), ha='center', va='center',
+                            fontsize=HEATMAP_VALUE_FONT_SIZE, color='white' if dark else 'black')
+        ticks = [k * block + j for k in range(len(fills)) for j in range(len(windows))]
+        ax.set_xticks(ticks, [str(w) for _ in fills for w in windows], fontsize=5.5)
+        for k, fill in enumerate(fills):
+            ax.annotate(str(fill).capitalize(), xy=(k * block + (len(windows) - 1) / 2, 1),
+                        xycoords=('data', 'axes fraction'), xytext=(0, 1.5), textcoords='offset points',
+                        ha='center', va='bottom', fontsize=6.5)
+        ax.set_yticks(range(len(models)), model_labels, fontsize=HEATMAP_MODEL_FONT_SIZE,
+                      linespacing=HEATMAP_MODEL_LINE_SPACING)
+        ax.tick_params(length=0)
+        subset_label = short_subset_name(subset) if short_names else subset
+        ax.set_title(f'{measure} ({subset_label})', fontsize=7.5, pad=12.5)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+        ax.set_xticks(np.arange(-.5, n_cells), minor=True)
+        ax.set_yticks(np.arange(-.5, len(models)), minor=True)
+        ax.grid(which='minor', color='white', lw=0.8)
+        ax.tick_params(which='minor', length=0)
+        if r == n_rows - 1:
+            ax.set_xlabel('Window size', fontsize=6.5)
+    square_cells(fig, axes, len(models), n_cells)
+    return fig
+
+
+def _heatmap_long(values, short_names):
+    """values (imputation_heatmap_values) as long rows of the interactive charts, with readable labels."""
+    data = values.reset_index()
+    data['model'] = data['model_folder'].map(short_model_name) if short_names else data['model_folder']
+    data['subset_label'] = data['subset'].map(short_subset_name) if short_names else data['subset']
+    data['imputation'] = data['fill_nan'].astype(str).str.capitalize()
+    return data
+
+
+def imputation_heatmap_chart(values, subsets, models, fills, windows, measures, short_names):
+    """Interactive version of imputation_heatmap_figure: a heatmap per measure (rows) and subset (columns), each
+    faceted by imputation strategy, with its own color scale; tooltips give the cell's measures and detections."""
+    data = _heatmap_long(values, short_names)
+    model_order = [short_model_name(m) if short_names else m for m in models]
+    fill_order = [str(f).capitalize() for f in fills]
+    tooltip_extra = [alt.Tooltip(f'{c}:Q', title=DETECTION_LABELS[c], format='.0f') for c in ('nab_tp', 'nab_fp')
+                     if c in data]
+    # HEATMAP_FIGURE_WIDTH in all: the model labels (estimated) once on the left, the cells share the rest
+    label_space = HEATMAP_LABEL_CHAR_WIDTH * max((len(line) for m in model_order
+                                                  for line in two_line_model_label(m).split('\n')), default=0) + 22
+    facets = len(subsets) * len(fills)
+    cell = max(4.0, (HEATMAP_FIGURE_WIDTH - label_space - HEATMAP_SUBSET_SPACING * (len(subsets) - 1)
+                     - HEATMAP_FACET_SPACING * (facets - len(subsets))) / (facets * max(len(windows), 1)))
+    rows = []
+    for measure in measures:
+        column, _, fmt = MEASURES[measure]
+        if column not in data:
+            continue
+        charts = []
+        for s, subset in enumerate(subsets):
+            part = data[data['subset'] == subset]
+            subset_label = short_subset_name(subset) if short_names else subset
+            charts.append(alt.Chart(part).mark_rect(stroke='white', strokeWidth=0.5).encode(
+                x=alt.X('window:O', title='Window size', sort=list(windows),
+                        axis=alt.Axis(labelAngle=0, labelFontSize=8, titleFontSize=9)),
+                y=alt.Y('model:N', title=None, sort=model_order,
+                        axis=alt.Axis(labelFontSize=10, labelExpr=HEATMAP_TWO_LINE_LABEL_EXPR, labelLineHeight=11)
+                        if s == 0 else None),
+                color=alt.Color(f'{column}:Q', title=None, scale=alt.Scale(scheme='blues'),
+                                legend=alt.Legend(orient='bottom', direction='horizontal', gradientThickness=8,
+                                                  gradientLength=max(60, cell * len(windows) * len(fills)))),
+                tooltip=[alt.Tooltip('model:N', title='Model'), alt.Tooltip('imputation:N', title='Imputation'),
+                         alt.Tooltip('window:O', title='Window size'),
+                         alt.Tooltip(f'{column}:Q', title=measure, format=fmt), *tooltip_extra],
+            ).properties(width=cell * len(windows), height=HEATMAP_ROW_HEIGHT * len(model_order)).facet(
+                column=alt.Column('imputation:N', sort=fill_order, title=f'{measure} ({subset_label})',
+                                  header=alt.Header(labelOrient='top', titleFontSize=11, labelFontSize=10)),
+                spacing=HEATMAP_FACET_SPACING).resolve_scale(color='shared'))
+        rows.append(alt.hconcat(*charts, spacing=HEATMAP_SUBSET_SPACING).resolve_scale(color='independent'))
+    return alt.vconcat(*rows, spacing=20).resolve_scale(color='independent')
+
+
+def detection_scatter_chart(values, subsets, color_by, short_names, family_scale, jitter=0.18):
+    """Interactive version of detection_scatter_figure: NAB score against the detected anomaly windows, a panel per
+    NAB profile (rows) and subset (columns), titled with its Pearson r and Spearman rho; click the legend to pick
+    a category (shift-click: several), hover a point for its cell."""
+    data = _heatmap_long(values, short_names)
+    rng = np.random.default_rng(0)
+    data['detected_jittered'] = data['nab_tp'] + rng.uniform(-jitter, jitter, len(data))
+    categories = list(dict.fromkeys(data[color_by].tolist()))
+    if color_by == 'fill_nan':
+        categories = sorted(categories, key=lambda f: IMPUTATION_ORDER.index(f) if f in IMPUTATION_ORDER else 99)
+        color = alt.Color('imputation:N', title='Imputation', sort=[str(c).capitalize() for c in categories],
+                          scale=alt.Scale(domain=[str(c).capitalize() for c in categories],
+                                          range=[IMPUTATION_COLORS.get(c, NO_FAMILY_COLOR) for c in categories]))
+        field = 'imputation'
+        shape = alt.value('circle')
+    elif color_by == 'model_folder':   # family colors (as the other tabs), the variants of a family by their shape
+        folders = sorted(categories, key=model_order_key)
+        styles = model_point_styles(folders, family_scale)
+        order = [short_model_name(m) if short_names else m for m in folders]
+        color = alt.Color('model:N', title='Model', sort=order,
+                          scale=alt.Scale(domain=order, range=[styles[m][0] for m in folders]))
+        shape = alt.Shape('model:N', title='Model', sort=order,
+                          scale=alt.Scale(domain=order, range=[styles[m][1] for m in folders]))
+        field = 'model'
+    else:
+        color, field = alt.Color('window:O', title='Window size', scale=alt.Scale(scheme='viridis')), 'window'
+        shape = alt.value('circle')
+    pick = alt.selection_point(fields=[field], bind='legend')
+    nab_rows = [(c, n) for n, (c, _, _) in MEASURES.items() if c in ('standard_normalized', 'reward_fn_normalized')
+                and c in data]
+    rows = []
+    for column, name in nab_rows:   # Low FN first, as the static figure
+        charts = []
+        for subset in subsets:
+            part = data[data['subset'] == subset].dropna(subset=['nab_tp', column])
+            subset_label = short_subset_name(subset) if short_names else subset
+            stats = (f'r = {part["nab_tp"].corr(part[column]):.2f}, '
+                     f'ρ = {part["nab_tp"].corr(part[column], method="spearman"):.2f}, n = {len(part)}'
+                     if len(part) > 2 and part['nab_tp'].nunique() > 1 else f'n = {len(part)}')
+            base = alt.Chart(part)
+            points = base.mark_point(size=45, filled=True, stroke='white', strokeWidth=0.5).encode(
+                x=alt.X('detected_jittered:Q', title=DETECTION_LABELS['nab_tp'], axis=alt.Axis(tickMinStep=1)),
+                y=alt.Y(f'{column}:Q', title=name),
+                color=color,
+                shape=shape,
+                opacity=alt.condition(pick, alt.value(0.85), alt.value(0.08)),
+                tooltip=[alt.Tooltip('model:N', title='Model'), alt.Tooltip('imputation:N', title='Imputation'),
+                         alt.Tooltip('window:O', title='Window size'),
+                         alt.Tooltip('nab_tp:Q', title=DETECTION_LABELS['nab_tp'], format='.0f'),
+                         alt.Tooltip('nab_fp:Q', title=DETECTION_LABELS['nab_fp'], format='.0f'),
+                         alt.Tooltip(f'{column}:Q', title=name, format='.2f')],
+            ).add_params(pick)
+            line = base.transform_regression('nab_tp', column).mark_line(color='#555555', strokeDash=[4, 3]).encode(
+                x='nab_tp:Q', y=f'{column}:Q')
+            zero = alt.Chart(pd.DataFrame({'y': [0]})).mark_rule(color='#999999', strokeDash=[1, 2]).encode(y='y:Q')
+            charts.append((points + line + zero).properties(width=330, height=220,
+                                                            title=alt.Title(subset_label, subtitle=stats)).interactive())
+        rows.append(alt.hconcat(*charts))
+    return alt.vconcat(*rows)
+
+
+def render_imputation_heatmap(results, options, family_scale):
+    """'Imputation heatmap' tab: model x imputation x window size x measure, its own filters (not the sidebar's)."""
+    st.caption('One heatmap per measure (rows) and subset (columns): one row per model, one column per window size, '
+               'grouped by imputation strategy. AUC-PR / VUS-PR come from the score strategy (one value per run); '
+               'the other measures from the setting of the thresholded strategy with the best selection metric, '
+               'all from that same setting (as Table III of the paper), with a fixed score normalization and percentile '
+               'threshold. This tab has its own filters.')
+    subset_options = options['subset'][0]
+    model_options = sorted(options['model_folder'][0], key=model_order_key)
+    fill_options = sorted(options['fill_nan'][0], key=lambda f: (IMPUTATION_ORDER.index(f) if f in IMPUTATION_ORDER
+                                                                 else len(IMPUTATION_ORDER), str(f)))
+    window_options = sorted(options['window'][0], key=float)
+    available_measures = [m for m, (c, _, _) in MEASURES.items() if c in results and results[c].notna().any()]
+    strategies = sorted(results['post_processing_strategy'].dropna().unique())
+    with st.expander('Content of the figure', expanded=True, icon=':material/filter_alt:'):
+        col_a, col_b = st.columns(2)
+        subsets = col_a.multiselect('Subsets (columns)', subset_options, key='imp_subsets',
+                                    default=[s for s in HEATMAP_DEFAULT_SUBSETS if s in subset_options])
+        measures = col_b.multiselect('Measures (rows)', available_measures, key='imp_measures',
+                                     default=[m for m in HEATMAP_DEFAULT_MEASURES if m in available_measures])
+        models = st.multiselect('Models (rows of each heatmap)', model_options, default=model_options,
+                                key='imp_models', format_func=short_model_name)
+        col_c, col_d = st.columns(2)
+        fills = col_c.multiselect('Imputation strategies', fill_options, default=fill_options, key='imp_fills')
+        windows = col_d.multiselect('Window sizes', window_options, default=window_options, key='imp_windows')
+    with st.expander('Settings of the measures', icon=':material/tune:'):
+        col_a, col_b, col_c = st.columns(3)
+        score_strategy = col_a.selectbox(
+            'Score strategy (AUC-PR, VUS-PR)', strategies, key='imp_score_strategy',
+            index=strategies.index('mean_reconstruction_errors') if 'mean_reconstruction_errors' in strategies else 0,
+            help='AUC-PR and VUS-PR of this strategy: computed on its scores, no threshold.')
+        threshold_strategy = col_b.selectbox(
+            'Thresholded strategy (NAB, F1, …)', strategies, key='imp_threshold_strategy',
+            index=strategies.index('likelihood') if 'likelihood' in strategies else 0)
+        available_metrics = [m for m in SELECTION_METRICS if m in results.columns]
+        select_by = col_c.selectbox('Pick its setting by', available_metrics, key='imp_select_by',
+                                    index=available_metrics.index(NAB_COLUMNS['reward_fn'])
+                                    if NAB_COLUMNS['reward_fn'] in available_metrics else 0,
+                                    help='Its best setting (e.g. LF windows W, W\') of each cell; NAB / F1 select on '
+                                         'the test split itself.')
+        normalizations = sorted(results['score_normalization'].dropna().unique())
+        score_normalization = col_a.selectbox('Score normalization', normalizations, key='imp_normalization',
+                                              index=normalizations.index('per_node') if 'per_node' in normalizations else 0,
+                                              help='The same normalization for every cell and every measure.')
+        topks = [ANY, *sorted((t for t in results['topk'].unique() if t != '-'), key=lambda t: (t != 'mean', len(t), t))]
+        topk = col_b.selectbox('Top-k (likelihood)', topks, key='imp_topk',
+                               index=topks.index('mean') if 'mean' in topks else 0,
+                               help='mean: the likelihood of the mean forecasting error over all sensors.')
+        percentiles = sorted(results.loc[results['threshold_type'] == 'percentile', 'anomaly_threshold']
+                             .dropna().unique())
+        percentile = col_c.selectbox('Percentile threshold', percentiles, key='imp_percentile',
+                                     index=percentiles.index(99.7) if 99.7 in percentiles else 0,
+                                     format_func=lambda v: f'{v:g}',
+                                     help='The same percentile threshold p for every cell (percentile thresholds '
+                                          'only): the thresholded measures are not picked over thresholds.')
+        col_a, col_b = st.columns(2)
+        short_names = col_a.toggle('Short names (as in the paper)', value=True, key='imp_short_names')
+        show_numbers = col_b.toggle('Values in the cells (exported figure)', value=False, key='imp_numbers',
+                                    help='Small print in the exported PNG / PDF; on screen, hover a cell instead.')
+        one_column = col_a.toggle(f'One-column export ({COLUMN_FIGURE_WIDTH_INCHES:g} in)', value=False,
+                                  key='imp_one_column',
+                                  help=f'The exported figure {COLUMN_FIGURE_WIDTH_INCHES:g} in wide, its heatmaps '
+                                       f'stacked (else {HEATMAP_FIGURE_WIDTH_INCHES:g} in, a column per subset).')
+    if not (subsets and measures and models and fills and windows):
+        st.info('Choose at least one subset, measure, model, imputation strategy and window size.')
+        return
+    fills = [f for f in fill_options if f in fills]
+    windows = [w for w in window_options if w in windows]
+    models = [m for m in model_options if m in models]
+    values = imputation_heatmap_values(results, subsets, models, fills, windows, [MEASURES[m][0] for m in measures],
+                                       score_strategy, threshold_strategy, score_normalization, topk, percentile,
+                                       select_by)
+    if values.empty:
+        st.info('No result matches these settings.')
+        return
+    # On screen: interactive (Altair, tooltips); the exports: the matplotlib figure of the paper
+    st.altair_chart(imputation_heatmap_chart(values, subsets, models, fills, windows, measures, short_names),
+                    width='content')
+    fig = imputation_heatmap_figure(values, subsets, models, fills, windows, measures, short_names, show_numbers,
+                                    one_column)
+    figure_export_buttons(fig, 'imputation_heatmap_windows' + ('_column' if one_column else ''), 'imputation_heatmap',
+                          tight=False)
+
+    # NAB score against the number of detected anomalies, of the same cells (and settings) as the heatmap
+    st.subheader('NAB score vs. detected anomalies', divider='gray')
+    if 'nab_tp' not in values or values['nab_tp'].isna().all():
+        st.info('No detection counts for these settings (the thresholded strategy has no NAB detections).')
+    else:
+        st.caption('One point per cell of the heatmap (subset x model x imputation x window size): its NAB score and '
+                   'the number of test anomaly windows it detects (NAB TP), both of the same picked setting. '
+                   'r: Pearson, ρ: Spearman correlation of the panel; dashed: least-squares line. The detected '
+                   'counts are integers, so the points are spread a little horizontally.')
+        color_by = st.segmented_control('Color by', ['fill_nan', 'model_folder', 'window'], default='fill_nan',
+                                        format_func=DIMENSIONS.get, required=True, key='imp_scatter_color')
+        st.altair_chart(detection_scatter_chart(values, subsets, color_by, short_names, family_scale), width='content')
+        st.caption('Click a legend entry to highlight it (shift-click: several); drag / scroll to pan and zoom, '
+                   'double-click to reset. The exports are the static figure (same data).')
+        scatter = detection_scatter_figure(values, subsets, color_by, short_names, family_scale)
+        figure_export_buttons(scatter, 'nab_vs_detected_anomalies', 'imputation_scatter')
+    with st.expander('Values', icon=':material/table:'):
+        table = values.reset_index()
+        if short_names:
+            table['model_folder'] = table['model_folder'].map(short_model_name)
+            table['subset'] = table['subset'].map(short_subset_name)
+        table = table.rename(columns={**{c: n for n, (c, _, _) in MEASURES.items()},
+                                      **{d: DIMENSIONS[d] for d in DIMENSIONS}, **DETECTION_LABELS})
+        st.dataframe(table, hide_index=True)
+        st.download_button('Download CSV', table.to_csv(index=False).encode(), file_name='imputation_heatmap.csv',
+                           mime='text/csv', key='imp_csv', icon=':material/download:')
+
+
 def render_explorer(results):
     """Filters (sidebar) and tabs of the explorer over the rows of a merged table, whatever its source."""
     family_scale = family_color_scale(results['model_family'].unique())
@@ -2388,15 +2885,17 @@ def render_explorer(results):
     # Nothing chosen: the whole table (millions of rows) would be filtered and charted on every rerun
     filtered = filter_rows(results, options, selected) if any(selected.values()) else None
 
-    (tab_overview, tab_compare, tab_target, tab_windows, tab_rows, tab_table, tab_bubbles, tab_cost,
+    (tab_overview, tab_compare, tab_target, tab_windows, tab_rows, tab_table, tab_imputation, tab_bubbles, tab_cost,
      tab_ensembles) = st.tabs(
         ['Overview', 'Compare', 'Target model', 'Strategies by window', 'All settings', 'Results table',
-         'Likelihood windows', 'Deployment cost', 'Subset ensembles'])
+         'Imputation heatmap', 'Likelihood windows', 'Deployment cost', 'Subset ensembles'])
 
     # ── Results table and likelihood windows: their own filters, shown whatever the sidebar filters ──
     with tab_table:
         render_results_table(results, family_scale, options)
         render_comparison_table(results, options)
+    with tab_imputation:
+        render_imputation_heatmap(results, options, family_scale)
     with tab_bubbles:
         render_likelihood_windows(results, options, family_scale)
     with tab_cost:
@@ -3700,6 +4199,409 @@ def render_results_table(results, family_scale, options):
                          column_config={**measure_column_config(measures), **DETECTION_COLUMN_CONFIG})
 
 
+# ── Time series ───────────────────────────────────────────────────────────────
+
+DATA_CONFIG_PATH = PROJECT_ROOT / 'conf' / 'config.yaml'   # its data_preparation_pipeline: data files and dates
+DEFAULT_TIME_SERIES_SUBSET = 'no_group_5xx_count'
+DEFAULT_FILL_NAN = 'zero'
+DEFAULT_ANNOTATED_ANOMALIES = [7, 12, 15]   # test anomaly ids (as in the paper)
+TIME_SERIES_SIZE_INCHES = (6.5, 2.0)   # as plot_only_time_series(width=6.5) in src/plot_figures.py
+NARROW_FONT_SIZE_INCREASE = 2   # as src/plot_figures.py: points added to the paper's font sizes in its narrow figures
+ANNOTATION_FONT_SIZE_INCREASE = 1   # the red 'Anomaly <id>' annotations, over the axis labels
+SOURCE_OF_CODE = {1: 'Issue tracker', 2: 'Instant messenger', 3: 'Test log'}   # anomaly_source of the labels
+RAW_DATA_BATCH_ROWS = 2048   # rows of the raw data averaged at once: the whole table needs ~0.8 GB
+
+
+@st.cache_data(show_spinner=False)
+def load_test_anomaly_windows(path, mtime, minutes_before, start_date, test_start_date, end_date):
+    """Test anomaly windows as IBMDatasetLoader._load_anomaly_windows makes them (naive UTC, starting minutes_before
+    earlier), numbered from 0 as in src/plot_figures.py (row of the labels file minus the 6 before the test period)."""
+    windows = pd.read_csv(path)
+    windows['start'] = (pd.to_datetime(windows['anomaly_start'], utc=True).dt.tz_localize(None)
+                        - pd.Timedelta(minutes=minutes_before))
+    windows['end'] = pd.to_datetime(windows['anomaly_end'], utc=True).dt.tz_localize(None)
+    windows = windows[(windows['start'] >= start_date) & (windows['end'] <= end_date)]
+    windows = windows[windows['start'] >= test_start_date].reset_index(drop=True)
+    windows['id'] = windows.index
+    windows['source'] = windows['anomaly_source'].map(SOURCE_OF_CODE)
+    return windows[['id', 'number', 'source', 'start', 'end']]
+
+
+@st.cache_data(show_spinner='Averaging the raw time series…')
+def load_test_mean_series(raw_path, mtime, timestamps_path, test_start_date, end_date):
+    """Mean over all dimensions of the raw test telemetry, min-max scaled to [0, 1], as plot_only_time_series shows
+    it; the raw data (rows in the order of the timestamps file, as IBMDatasetLoader reads it) averaged in batches."""
+    file = pq.ParquetFile(raw_path)
+    index_columns = set(file.schema_arrow.pandas_metadata.get('index_columns', []))
+    columns = [c for c in file.schema_arrow.names if c not in index_columns]
+    means = np.concatenate([
+        np.column_stack([c.to_numpy(zero_copy_only=False) for c in batch.columns]).astype(float).mean(axis=1)
+        for batch in file.iter_batches(batch_size=RAW_DATA_BATCH_ROWS, columns=columns)])
+    timestamps = pd.to_datetime(pd.read_csv(timestamps_path, usecols=['DateTime'])['DateTime'])
+    assert len(timestamps) == len(means), f'{raw_path} and {timestamps_path} do not have the same rows'
+    series = pd.Series(means, index=pd.DatetimeIndex(timestamps)).loc[test_start_date:end_date]
+    return (series - series.min()) / max(series.max() - series.min(), 1e-8)
+
+
+def time_series_figure(series, windows, aggregation, annotated):
+    """plot_only_time_series(width=6.5) of src/plot_figures.py: every anomaly window a span colored by its source,
+    the anomalies of the ids in annotated pointed at by a red arrow 'Anomaly <id>'."""
+    label_size, tick_size, legend_size = (size + NARROW_FONT_SIZE_INCREASE for size in
+                                          (AXIS_LABEL_FONT_SIZE, TICK_FONT_SIZE, LEGEND_FONT_SIZE))
+    fig = Figure(figsize=TIME_SERIES_SIZE_INCHES, constrained_layout=True)
+    ax = fig.subplots()
+    ax.plot(series.index, series.values, color='steelblue', linewidth=0.8)
+    for window in windows.itertuples():
+        ax.axvspan(window.start, window.end, color=ANOMALY_SOURCE_COLORS[window.source], alpha=0.3, zorder=0)
+    for i, window in enumerate(windows[windows['id'].isin(annotated)].sort_values('start').itertuples()):
+        mid = window.start + (window.end - window.start) / 2
+        # every other annotation higher, so that close anomalies do not overlap
+        ax.annotate(f'Anomaly {window.id}', xy=(mid, 0.02), xycoords=('data', 'axes fraction'),
+                    xytext=(mid, 0.22 if i % 2 == 0 else 0.42), textcoords=('data', 'axes fraction'),
+                    fontsize=label_size + ANNOTATION_FONT_SIZE_INCREASE, color='red', ha='center',
+                    arrowprops=dict(arrowstyle='->', color='red', lw=1.0))
+    ax.set_xlabel('Timestamp', fontsize=label_size)
+    ax.set_ylabel(f'Normalized $\\mathtt{{{aggregation}}}$ [0,1]', fontsize=label_size)
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%m-%d'))
+    ax.tick_params(axis='x', rotation=30, labelsize=tick_size)
+    ax.tick_params(axis='y', labelsize=tick_size)
+    ax.grid(True, linestyle='--', linewidth=0.4, alpha=0.6)
+    sources = [s for s in ANOMALY_SOURCE_COLORS if s in set(windows['source'])]
+    if sources:
+        fig.legend(handles=[mpatches.Patch(color=ANOMALY_SOURCE_COLORS[s], alpha=0.5, label=s.title()) for s in sources],
+                   loc='upper right', bbox_to_anchor=(1.0, 1.15), ncol=len(sources), fontsize=legend_size, frameon=True)
+    return fig
+
+
+def figure_bytes(fig, image_format, tight=True):
+    """tight=False keeps the figure size (a fixed-width figure laid out by its own layout engine)."""
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format=image_format, dpi=PNG_DPI, bbox_inches='tight' if tight else None)
+    return buffer.getvalue()
+
+
+def figure_export_buttons(fig, name, key, tight=True):
+    """PNG (PNG_DPI) and PDF downloads of a matplotlib figure, made only when clicked."""
+    col_png, col_pdf, _ = st.columns([1, 1, 3])
+    col_png.download_button('Export as PNG', lambda: figure_bytes(fig, 'png', tight), file_name=f'{name}.png',
+                            mime='image/png', key=f'png_{key}', icon=':material/image:', on_click='ignore')
+    col_pdf.download_button('Export as PDF', lambda: figure_bytes(fig, 'pdf', tight), file_name=f'{name}.pdf',
+                            mime='application/pdf', key=f'pdf_{key}', icon=':material/picture_as_pdf:',
+                            on_click='ignore', help='Vector figure (sharp at any zoom), for LaTeX')
+
+
+# ── Scores around anomalies ───────────────────────────────────────────────────
+# The score files of src/model_outputs.py read without importing it (it needs torch): only the test rows of the
+# columns shown, with a setting per model and strategy set by the user, by default the best one of the
+# grid-search file as plot_detected_anomalies_for_specific_periods in src/plot_figures.py picks it.
+
+DEFAULT_RESULTS_FOLDER = 'trained_models_log1p'   # of the 'Results folder' page
+SCORES_DIR = PROJECT_ROOT / 'likelihood_scores'   # window_*/<subset>/fill_nan_with_*/<model>/, by collect_likelihood_scores.sh
+SCORE_FILE = re.compile(r'^(?P<model>.+)_anomaly_scores_(?P<normalization>global|per_node)\.(?P<format>parquet|csv)$')
+MEAN_ERROR_COLUMN = 'anomaly_score_postprocessed_by_mean_reconstruction_errors'
+MAHALANOBIS_COLUMN = 'anomaly_score_postprocessed_by_mahalanobis'
+LIKELIHOOD_SCORE_STRATEGIES = ('likelihood', 'likelihood_mahalanobis')
+STRATEGY_TITLES = {'likelihood': 'Likelihood', 'likelihood_mahalanobis': 'Likelihood (MD)',
+                   'mahalanobis': 'Mahalanobis', 'mean_reconstruction_errors': 'Mean error'}
+BEST_SETTING_RANKS = {'NAB Low FN': 'NAB_reward_fn_rank', 'NAB Standard': 'NAB_standard_rank'}
+SETTING_COLUMNS = ['post_processing_strategy', 'topk', 'long_window', 'short_window', 'anomaly_threshold',
+                   'threshold_type', 'reward_fn_normalized', 'standard_normalized']
+# Default settings of the likelihood: top-k of every model, and (W, W', percentile threshold) of these models
+# (the others: those of their best grid-search setting)
+DEFAULT_LIKELIHOOD_TOPK = 'mean'
+DEFAULT_LIKELIHOOD_SETTINGS = {
+    'GRU': (70, 3, 99.7),
+    'A3TGCN_null_padding_feature': (40, 4, 99.7),         # ClouDens-A3T*
+    'BigST_null_padding_feature_spatial': (30, 6, 99.7),  # ClouDens-BigST-ctx*
+}
+SETTING_EDITOR_COLUMNS =['folder', 'model', 'score', 'strategy', 'top-k', 'W', "W'", 'threshold type', 'threshold']
+PERIOD_ROW_HEIGHT_INCHES = 1.5
+PERIOD_COLUMN_PAD_INCHES = 0.01   # around each subplot (matplotlib's default: 3 / 72 in)
+DETECTION_MARKERS = {'tp': ('red', 'o', 'True positive'), 'fp': ('darkorange', 'o', 'False positive'),
+                     'proposed_only': ('green', '*', f'True positive only of {PROPOSED_MODEL_PREFIX}')}
+
+
+def find_score_folders(root):
+    """{(window, subset, fill_nan, model folder): {normalization: (model, score file, grid-search file or None)}}
+    of the score files under root; a parquet score file over an earlier CSV one."""
+    found = {}
+    for path in sorted(root.glob('window_*/*/fill_nan_with_*/*/*_anomaly_scores_*')):
+        match = SCORE_FILE.match(path.name)
+        if not match:
+            continue
+        model_dir = path.parent
+        key = (int(model_dir.parents[2].name.removeprefix('window_')), model_dir.parents[1].name,
+               model_dir.parent.name.removeprefix('fill_nan_with_'), model_dir.name)
+        entries = found.setdefault(key, {})
+        if match['normalization'] not in entries or match['format'] == 'parquet':
+            grid = model_dir / f'{match["model"]}_grid_search_{match["normalization"]}.csv'
+            entries[match['normalization']] = (match['model'], path, grid if grid.exists() else None)
+    return found
+
+
+@st.cache_data(show_spinner=False)
+def score_file_columns(path, mtime):
+    if path.endswith('.parquet'):
+        return pq.read_schema(path).names
+    return pd.read_csv(path, nrows=0).columns.tolist()
+
+
+@st.cache_data(show_spinner=False, max_entries=128)
+def load_test_scores(path, mtime, columns):
+    """The given columns and is_anomaly on the test split of a score file, indexed by timestamp."""
+    columns = ['timestamp', 'is_anomaly', *dict.fromkeys(columns)]
+    if path.endswith('.parquet'):
+        scores = pd.read_parquet(path, columns=columns, filters=[('split', '==', 'test')])
+    else:
+        scores = pd.read_csv(path, usecols=[*columns, 'split'], parse_dates=['timestamp'])
+        scores = scores[scores['split'] == 'test'].drop(columns='split')
+    return scores.set_index('timestamp')
+
+
+@st.cache_data(show_spinner=False)
+def load_grid_settings(path, mtime):
+    """The settings of a grid-search file and their test NAB scores and ranks."""
+    return pd.read_csv(path, usecols=lambda c: c in SETTING_COLUMNS or c in BEST_SETTING_RANKS.values())
+
+
+def default_settings(models, strategies, rank_column):
+    """
+    Editable settings, one row per model folder and strategy: the grid-search setting of the lowest rank_column
+    (as plot_detected_anomalies_for_specific_periods picks it), the likelihood with the defaults above. models: {model folder: (model, score file,
+    grid file)}. Returns (rows, the (model folder, strategy) pairs without a grid-search row).
+    """
+    rows, skipped = [], []
+    for folder, (_, _, grid_path) in models.items():
+        grid = (load_grid_settings(str(grid_path), os.path.getmtime(grid_path)) if grid_path is not None
+                else pd.DataFrame(columns=[*SETTING_COLUMNS, rank_column]))
+        for strategy in strategies:
+            candidates = grid[grid['post_processing_strategy'] == strategy]
+            if candidates.empty:
+                skipped.append((folder, strategy))
+                continue
+            best = candidates.loc[candidates[rank_column].idxmin()]
+            likelihood = strategy in LIKELIHOOD_SCORE_STRATEGIES
+            threshold_type = best['threshold_type']
+            if pd.isna(threshold_type):   # grid searches before the option: as label_from_scores
+                threshold_type = 'absolute' if likelihood else 'percentile'
+            row = {'folder': folder, 'model': short_model_name(folder), 'score': STRATEGY_TITLES[strategy],
+                   'strategy': strategy, 'top-k': DEFAULT_LIKELIHOOD_TOPK if strategy == 'likelihood' else None,
+                   'W': int(best['long_window']) if likelihood else None,
+                   "W'": int(best['short_window']) if likelihood else None,
+                   'threshold type': threshold_type, 'threshold': float(best['anomaly_threshold'])}
+            if strategy == 'likelihood' and folder in DEFAULT_LIKELIHOOD_SETTINGS:
+                row['W'], row["W'"], row['threshold'] = DEFAULT_LIKELIHOOD_SETTINGS[folder]
+                row['threshold type'] = 'percentile'
+            rows.append(row)
+    # integer windows (empty for the strategies without), as the choices of the editor
+    return pd.DataFrame(rows, columns=SETTING_EDITOR_COLUMNS).astype({'W': 'Int64', "W'": 'Int64'}), skipped
+
+
+def setting_options(models):
+    """{top-k, W, W': values of the grid-search files of the models}, the choices of the settings editor."""
+    grids = [load_grid_settings(str(grid), os.path.getmtime(grid)) for _, _, grid in models.values() if grid is not None]
+    grid = pd.concat(grids) if grids else pd.DataFrame(columns=SETTING_COLUMNS)
+    grid = grid[grid['post_processing_strategy'].isin(LIKELIHOOD_SCORE_STRATEGIES)]
+    topks = sorted({'mean' if pd.isna(t) else str(int(t)) for t in grid['topk']}, key=lambda t: (t == 'mean', t))
+    return {'top-k': topks, 'W': sorted(int(w) for w in grid['long_window'].unique()),
+            "W'": sorted(int(w) for w in grid['short_window'].unique())}
+
+
+def strategy_score_column(setting, available):
+    """Score column of a setting (as likelihood_column / mahalanobis_likelihood_column of src/model_outputs.py:
+    the windows in the name when the file has several window pairs)."""
+    strategy = setting['strategy']
+    if strategy == 'mahalanobis':
+        return MAHALANOBIS_COLUMN
+    if strategy == 'mean_reconstruction_errors':
+        return MEAN_ERROR_COLUMN
+    name = ('anomaly_score_postprocessed_by_likelihood_with_' +
+            (f'top_{setting["top-k"]}' if strategy == 'likelihood' else 'mahalanobis'))
+    long_window, short_window = int(setting['W']), int(setting["W'"])
+    windowed = f'{name}_long_{long_window}_short_{short_window}'
+    return windowed if windowed in available else name
+
+
+def detected(score, setting):
+    """Predictions as label_from_scores of src/model_outputs.py: score above the threshold ('absolute'), or above its
+    threshold-th percentile on the test split ('percentile')."""
+    threshold = float(setting['threshold'])
+    return score > (np.percentile(score, threshold) if setting['threshold type'] == 'percentile' else threshold)
+
+
+def grid_nab(grid, setting):
+    """Test NAB scores (Low FN, Standard) of the grid-search row of a setting; NaN when the grid has no such row."""
+    rows = grid[(grid['post_processing_strategy'] == setting['strategy']) &
+                (grid['threshold_type'].fillna(setting['threshold type']) == setting['threshold type']) &
+                np.isclose(grid['anomaly_threshold'], float(setting['threshold']))]
+    if setting['strategy'] in LIKELIHOOD_SCORE_STRATEGIES:
+        rows = rows[(rows['long_window'] == setting['W']) & (rows['short_window'] == setting["W'"])]
+    if setting['strategy'] == 'likelihood':
+        rows = rows[[('mean' if pd.isna(t) else str(int(t))) == setting['top-k'] for t in rows['topk']]]
+    if rows.empty:
+        return float('nan'), float('nan')
+    return rows['reward_fn_normalized'].iloc[0], rows['standard_normalized'].iloc[0]
+
+
+def setting_text(setting):
+    threshold = f'{setting["threshold type"]} {float(setting["threshold"]):g}'
+    if setting['strategy'] not in LIKELIHOOD_SCORE_STRATEGIES:
+        return threshold
+    topk = f'top-{setting["top-k"]}, ' if setting['strategy'] == 'likelihood' else ''
+    long_window, short_window = int(setting['W']), int(setting["W'"])
+    return f"{topk}W={long_window}, W'={short_window}, {threshold}"
+
+
+def period_panels(models, settings):
+    """
+    Per model folder: its mean reconstruction error over the test split (min-max scaled) and, per strategy, the score
+    of its setting (a row of settings) with the predictions. models: {model folder: (model, score file, grid file)}.
+    Returns ({model folder: {'error': series, strategy: {'score', 'detected', 'setting'}}}, ground truth,
+    the settings without a score column).
+    """
+    panels, ground_truth, skipped = {}, None, []
+    for folder, (_, score_path, _) in models.items():
+        available = score_file_columns(str(score_path), os.path.getmtime(score_path))
+        columns = {}
+        for setting in settings[settings['folder'] == folder].to_dict('records'):
+            column = strategy_score_column(setting, available)
+            if column in available:
+                columns[setting['strategy']] = (column, setting)
+            else:
+                skipped.append(setting)
+        scores = load_test_scores(str(score_path), os.path.getmtime(score_path),
+                                  [MEAN_ERROR_COLUMN, *(c for c, _ in columns.values())])
+        ground_truth = scores['is_anomaly'].astype(bool) if ground_truth is None else ground_truth
+        error = scores[MEAN_ERROR_COLUMN]
+        panels[folder] = {'error': (error - error.min()) / max(error.max() - error.min(), 1e-8)}
+        for strategy, (column, setting) in columns.items():
+            score = scores[column]
+            panels[folder][strategy] = {'score': score, 'detected': detected(score.to_numpy(), setting),
+                                        'setting': setting}
+    return panels, ground_truth, skipped
+
+
+def _subplot_letter(index):
+    """0 -> 'a', 25 -> 'z', 26 -> 'aa', … (as _subplot_order_label of src/analysis_results.py)."""
+    letters = ''
+    index += 1
+    while index > 0:
+        index, remainder = divmod(index - 1, 26)
+        letters = chr(ord('a') + remainder) + letters
+    return letters
+
+
+def model_line_colors(folders):
+    """{model folder: color}: the color of its family in the other charts (family_color_scale over the families of
+    the default results folder, so that a family has the same color everywhere), the models of a family told apart
+    by their shade (LINE_SHADES, in model order)."""
+    families = {info['model_folder'].split('_')[0]
+                for info in find_grid_files(PROJECT_ROOT / DEFAULT_RESULTS_FOLDER)} | set(map(model_family, folders))
+    family_of = family_colors(family_color_scale(families))
+    shades = {}
+    for folder in folders:
+        shades[folder] = LINE_SHADES[sum(model_family(f) == model_family(folder) for f in shades) % len(LINE_SHADES)]
+    return {f: _tint(family_of[model_family(f)], shades[f]) for f in folders}
+
+
+def anomaly_period(window, windows, padding):
+    """(start, end) shown around an anomaly window: padding on each side, cut where the closest other anomaly
+    before / after it begins, so that no other anomaly shows (those overlapping the window itself still do)."""
+    before = windows.loc[windows['end'] < window.start, 'end']
+    after = windows.loc[windows['start'] > window.end, 'start']
+    start = max([window.start - padding, *before.nlargest(1)])
+    end = min([window.end + padding, *after.nsmallest(1)])
+    return start, end
+
+
+def periods_figure(series, windows, annotated, panels, ground_truth, strategies, padding, show_error, aggregation):
+    """
+    plot_detected_anomalies_for_specific_periods of src/plot_figures.py, 6.5 in wide: one column per annotated
+    anomaly (its window ± padding, see anomaly_period); rows: the mean time series, the mean reconstruction errors (show_error), the
+    score of each strategy, every model overlaid, its true / false positives marked, and the true positives of a
+    ClouDens model that no other model detects.
+    """
+    label_size, tick_size, legend_size = (size + NARROW_FONT_SIZE_INCREASE for size in
+                                          (AXIS_LABEL_FONT_SIZE, TICK_FONT_SIZE, LEGEND_FONT_SIZE))
+    shown = windows[windows['id'].isin(annotated)].sort_values('start')
+    rows = ['series', *(['error'] if show_error else []), *strategies]
+    fig = Figure(figsize=(TIME_SERIES_SIZE_INCHES[0], PERIOD_ROW_HEIGHT_INCHES * len(rows)), layout='constrained')
+    fig.get_layout_engine().set(w_pad=PERIOD_COLUMN_PAD_INCHES, wspace=0)   # columns as close as their tick labels allow
+    axes = fig.subplots(len(rows), len(shown), sharex='col', squeeze=False)
+    # The scores (and errors) on one y scale per row, labelled in the first column only: narrower gaps between columns
+    for row, kind in enumerate(rows):
+        if kind != 'series':
+            for ax in axes[row, 1:]:
+                ax.sharey(axes[row, 0])
+                ax.tick_params(axis='y', labelleft=False)
+    folders = sorted(panels, key=model_order_key)
+    colors = model_line_colors(folders)
+    proposed = [f for f in folders if short_model_name(f).startswith(PROPOSED_MODEL_PREFIX)]
+    if len(proposed) == len(folders):   # no other model to compare with
+        proposed = []
+    # Per strategy: the true positives of a ClouDens model missed by every other model shown
+    others_detected = {s: np.logical_or.reduce([panels[f][s]['detected'] for f in folders
+                                                if f not in proposed and s in panels[f]] or [np.zeros(len(ground_truth), bool)])
+                       for s in strategies}
+    truth = ground_truth.to_numpy()
+    for col, window in enumerate(shown.itertuples()):
+        start, end = anomaly_period(window, windows, padding)
+        for row, kind in enumerate(rows):
+            ax = axes[row, col]
+            for w in windows.itertuples():
+                if w.end > start and w.start < end:
+                    ax.axvspan(w.start, w.end, color=ANOMALY_SOURCE_COLORS[w.source], alpha=0.2, zorder=0)
+            if kind == 'series':
+                part = series.loc[start:end]
+                ax.plot(part.index, part.values, color='steelblue', linewidth=0.8)
+                # above the power of ten of the y ticks (left of the title)
+                ax.set_title(f'Anomaly {window.id}', fontsize=label_size, color='red', pad=tick_size + 4)
+                # Small values (e.g. 0.0025): short tick labels, their power of ten once above the axis
+                ax.yaxis.set_major_locator(MaxNLocator(3))
+                ax.ticklabel_format(axis='y', style='sci', scilimits=(0, 0), useMathText=True)
+                ax.yaxis.get_offset_text().set_fontsize(tick_size)
+            for folder in folders:
+                if kind == 'error':
+                    part = panels[folder]['error'].loc[start:end]
+                    ax.plot(part.index, part.values, color=colors[folder], linewidth=0.8)
+                elif kind in panels[folder]:
+                    panel = panels[folder][kind]
+                    in_period = (panel['score'].index >= start) & (panel['score'].index <= end)
+                    part = panel['score'][in_period]
+                    ax.plot(part.index, part.values, color=colors[folder], linewidth=0.8)
+                    marks = {'tp': panel['detected'] & truth, 'fp': panel['detected'] & ~truth}
+                    if folder in proposed:
+                        marks['proposed_only'] = marks['tp'] & ~others_detected[kind]
+                    for mark, mask in marks.items():
+                        mask = mask & in_period
+                        if mask.any():
+                            color, marker, _ = DETECTION_MARKERS[mark]
+                            ax.scatter(panel['score'].index[mask], panel['score'].values[mask], color=color,
+                                       marker=marker, s=40 if marker == '*' else 12, zorder=4 if marker == '*' else 3)
+            ax.set_xlim(start, end)
+            # hours, and the day where it changes
+            locator = mdates.AutoDateLocator(maxticks=4)
+            ax.xaxis.set_major_locator(locator)
+            ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, show_offset=False))
+            ax.tick_params(axis='x', rotation=30, labelsize=tick_size)
+            ax.tick_params(axis='y', labelsize=tick_size)
+            ax.grid(True, linestyle='--', linewidth=0.4, alpha=0.6)
+            # (a), (b), … row by row, as plot_detected_anomalies_for_specific_periods
+            ax.text(0.02, 0.96, f'({_subplot_letter(row * len(shown) + col)})', transform=ax.transAxes, ha='left',
+                    va='top', fontsize=tick_size, zorder=5,
+                    bbox=dict(boxstyle='square,pad=0.1', facecolor='white', edgecolor='none', alpha=0.8))
+            if col == 0:
+                ylabel = {'series': f'Norm. $\\mathtt{{{aggregation}}}$', 'error': 'Recon. error'}.get(kind)
+                ax.set_ylabel(ylabel or STRATEGY_TITLES.get(kind, kind), fontsize=label_size)
+        if start.normalize() == end.normalize():   # within one day: no tick at midnight shows its date
+            axes[-1, col].set_xlabel(f'{start:%b-%d}', fontsize=tick_size)
+    handles = ([Line2D([0], [0], color=colors[f], linewidth=1.2, label=short_model_name(f)) for f in folders] +
+               [Line2D([0], [0], color=color, marker=marker, markersize=9 if marker == '*' else 5, linestyle='None',
+                       label=label) for mark, (color, marker, label) in DETECTION_MARKERS.items()
+                if mark != 'proposed_only' or proposed])
+    fig.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.5, 0), ncol=3, fontsize=legend_size,
+               frameon=True)
+    return fig
 
 
 # ── Pages ─────────────────────────────────────────────────────────────────────
@@ -3709,8 +4611,8 @@ def folder_page():
     with st.sidebar:
         st.header('Data')
         roots = sorted(p.name for p in PROJECT_ROOT.glob('trained_models*') if p.is_dir()) or ['']
-        root_name = st.selectbox('Results folder', roots, index=roots.index('trained_models_log1p')
-                                 if 'trained_models_log1p' in roots else 0)
+        root_name = st.selectbox('Results folder', roots, index=roots.index(DEFAULT_RESULTS_FOLDER)
+                                 if DEFAULT_RESULTS_FOLDER in roots else 0)
         if st.button('Rescan folder', icon=':material/refresh:', width='stretch'):
             merge_folder.clear()
             load_folder.clear()
@@ -3787,9 +4689,173 @@ def merged_page():
     render_explorer(results)
 
 
+def time_series_page():
+    """Mean test time series of a subset, the anomalies chosen annotated: plot_only_time_series(width=6.5) of
+    src/plot_figures.py, from the raw data cached by IBMDatasetLoader (no data loader, no results folder)."""
+    cfg = OmegaConf.load(DATA_CONFIG_PATH).data_preparation_pipeline
+    dates = cfg.train_test_config.experiment_parameters
+    test_start_date = pd.Timestamp(dates.test_start_date)
+    end_date = pd.Timestamp(dates.end_date) + pd.Timedelta(days=1)
+    extracted_dir = PROJECT_ROOT / cfg.input_file.path / 'extracted'
+    raw_files = {(p.parent.name, p.stem.removeprefix('raw_data_fill_nan_with_')): p
+                 for p in sorted(extracted_dir.glob('*/raw_data_fill_nan_with_*.parquet'))}
+    timestamps_path = PROJECT_ROOT / cfg.input_file.path / 'timestamps_and_labels.csv'
+    labels_path = PROJECT_ROOT / cfg.ground_truth_labels.path / cfg.ground_truth_labels.filename
+    if not raw_files or not timestamps_path.exists() or not labels_path.exists():
+        st.warning(f'Needs the raw data cached by the data loader (`{os.path.relpath(extracted_dir, PROJECT_ROOT)}/'
+                   f'<subset>/raw_data_fill_nan_with_*.parquet`), `{os.path.relpath(timestamps_path, PROJECT_ROOT)}` '
+                   f'and `{os.path.relpath(labels_path, PROJECT_ROOT)}`.')
+        return
+
+    with st.sidebar:
+        st.header('Data')
+        subsets = sorted({subset for subset, _ in raw_files})
+        subset = st.selectbox('Subset', subsets, format_func=short_subset_name,
+                              index=subsets.index(DEFAULT_TIME_SERIES_SUBSET) if DEFAULT_TIME_SERIES_SUBSET in subsets else 0)
+        fills = [fill for s, fill in raw_files if s == subset]
+        fill_nan = st.selectbox('Missing values filled with', fills,
+                                index=fills.index(DEFAULT_FILL_NAN) if DEFAULT_FILL_NAN in fills else 0)
+
+    raw_path = raw_files[(subset, fill_nan)]
+    windows = load_test_anomaly_windows(str(labels_path), os.path.getmtime(labels_path),
+                                        cfg.train_test_config.anomaly_window.minutes_before,
+                                        pd.Timestamp(dates.start_date), test_start_date, end_date)
+    series = load_test_mean_series(str(raw_path), os.path.getmtime(raw_path), str(timestamps_path),
+                                   test_start_date, end_date)
+
+    names = {w.id: f'{w.id} · {ANOMALY_SOURCE_SHORT[w.source]} · {w.start:%m-%d %H:%M}' for w in windows.itertuples()}
+    annotated = st.multiselect('Annotated anomalies', list(names), format_func=names.get,
+                               default=[i for i in DEFAULT_ANNOTATED_ANOMALIES if i in names],
+                               help="Every test anomaly is shaded by its source; these ones also get a red arrow "
+                                    "'Anomaly <id>'. Numbered as in the paper: id · source · start")
+    aggregation = subset.rsplit('_', 1)[-1]
+    fig = time_series_figure(series, windows, aggregation, annotated)
+    st.pyplot(fig, width='content')
+
+    name = f'time_series_{subset.removeprefix("no_group_")}_{fill_nan}_{TIME_SERIES_SIZE_INCHES[0]:g}in'
+    if annotated:   # as figures/time_series_5xx_count_zero_6.5in_anomalies_7_12_15.pdf of the paper
+        name += '_anomalies_' + '_'.join(str(i) for i in sorted(annotated))
+    figure_export_buttons(fig, name, 'time_series')
+    with st.expander(f'{len(windows)} test anomalies', icon=':material/table_rows:'):
+        st.dataframe(windows.assign(annotated=windows['id'].isin(annotated)), hide_index=True)
+
+    render_anomaly_periods(series, windows, annotated, subset, fill_nan, aggregation)
+
+
+def render_anomaly_periods(series, windows, annotated, subset, fill_nan, aggregation):
+    """Scores of the models of SCORES_DIR (same subset and imputation) around the annotated anomalies."""
+    st.subheader('Scores around the annotated anomalies')
+    folders = {key: entries for key, entries in find_score_folders(SCORES_DIR).items()
+               if key[1] == subset and key[2] == fill_nan}
+    if not folders:
+        st.info(f'No score files of `{subset}` / `fill_nan_with_{fill_nan}` under '
+                f'`{os.path.relpath(SCORES_DIR, PROJECT_ROOT)}/` (window_*/<subset>/fill_nan_with_*/<model>/, '
+                'gathered on the HPC by `collect_likelihood_scores.sh`).')
+        return
+    if not annotated:
+        st.info('Pick anomalies in **Annotated anomalies** above: one column per anomaly.')
+        return
+
+    col_window, col_norm, col_rank, col_pad = st.columns(4)
+    window_sizes = sorted({key[0] for key in folders})
+    window_size = col_window.selectbox('Window', window_sizes, key='periods_window')
+    in_window = {key[3]: entries for key, entries in folders.items() if key[0] == window_size}
+    normalizations = sorted({n for entries in in_window.values() for n in entries}, key=lambda n: n != 'per_node')
+    normalization = col_norm.segmented_control('Score normalization', normalizations, default=normalizations[0],
+                                               required=True, key='periods_normalization')
+    rank_name = col_rank.selectbox('Default settings: best by', list(BEST_SETTING_RANKS), key='periods_rank',
+                                   help='The settings table starts from the grid-search setting of each model and '
+                                        'strategy with the best rank, as plot_detected_anomalies_for_specific_periods '
+                                        'picks it.')
+    padding_hours = col_pad.number_input('Hours around each anomaly', min_value=0.5, max_value=72.0, value=6.0,
+                                         step=0.5, key='periods_padding',
+                                         help='Shown before and after each anomaly, cut at the neighbouring anomalies.')
+    available = sorted((f for f, entries in in_window.items() if normalization in entries), key=model_order_key)
+    col_models, col_strategies, col_error = st.columns([3, 3, 1], vertical_alignment='bottom')
+    models = col_models.multiselect('Models', available, default=available, format_func=short_model_name,
+                                    key='periods_models')
+    strategies = col_strategies.multiselect('Scores', list(STRATEGY_TITLES), default=['likelihood'],
+                                            format_func=STRATEGY_TITLES.get, key='periods_strategies')
+    show_error = col_error.toggle('Recon. error', value=False, key='periods_error',
+                                  help='A row of the mean reconstruction error of each model (min-max scaled).')
+    if not models:
+        st.info('Pick at least one model.')
+        return
+
+    model_files = {f: in_window[f][normalization] for f in models}
+    defaults, no_grid = default_settings(model_files, strategies, BEST_SETTING_RANKS[rank_name])
+    if no_grid:
+        st.warning('No grid-search setting for: ' +
+                   ', '.join(f'{short_model_name(f)} · {STRATEGY_TITLES[s]}' for f, s in no_grid))
+    settings = edit_settings(defaults, model_files, (window_size, normalization, rank_name, models, strategies))
+    with st.spinner('Reading the scores…'):
+        panels, ground_truth, no_column = period_panels(model_files, settings)
+    if no_column:
+        st.warning('No score column in the score file (not shown) for: ' +
+                   ', '.join(f'{s["model"]} · {s["score"]} ({setting_text(s)})' for s in no_column))
+    fig = periods_figure(series, windows, annotated, panels, ground_truth, strategies,
+                         pd.Timedelta(hours=padding_hours), show_error, aggregation)
+    st.pyplot(fig, width='content')
+    ids = '_'.join(str(i) for i in sorted(annotated))
+    figure_export_buttons(fig, f'anomaly_periods_{subset.removeprefix("no_group_")}_{fill_nan}_w{window_size}_'
+                               f'{normalization}_{ids}', 'periods')
+    grids = {f: load_grid_settings(str(grid), os.path.getmtime(grid)) for f, (_, _, grid) in model_files.items()
+             if grid is not None}
+    shown = []
+    for folder, panel in panels.items():
+        for strategy in strategies:
+            if strategy in panel:
+                setting = panel[strategy]['setting']
+                low_fn, standard = (grid_nab(grids[folder], setting) if folder in grids else (float('nan'),) * 2)
+                shown.append({'model': setting['model'], 'score': setting['score'], 'setting': setting_text(setting),
+                              'NAB Low FN': low_fn, 'NAB Standard': standard,
+                              'detections': int(panel[strategy]['detected'].sum())})
+    st.dataframe(pd.DataFrame(shown), hide_index=True, column_config={
+        'NAB Low FN': st.column_config.NumberColumn(format='%.2f', help='Test NAB of the setting in the grid search; '
+                                                                        'empty: not a grid-search setting.'),
+        'NAB Standard': st.column_config.NumberColumn(format='%.2f'),
+        'detections': st.column_config.NumberColumn(help='Test timestamps above the threshold.')})
+
+
+def edit_settings(defaults, model_files, context):
+    """
+    The settings table, editable: top-k, W, W' (the likelihoods) and the threshold of every model and strategy,
+    starting from defaults; edits kept until the context (window, normalization, …) changes or a reset.
+    """
+    resets = st.session_state.setdefault('periods_settings_resets', 0)
+    key = 'periods_settings_' + hashlib.md5(repr((context, resets)).encode()).hexdigest()
+    options = setting_options(model_files)
+    col_title, col_reset = st.columns([4, 1], vertical_alignment='bottom')
+    col_title.markdown('**Settings per model** (top-k, W, W\' of the likelihoods and the threshold: editable)')
+    if col_reset.button('Reset to the defaults', icon=':material/restart_alt:', width='stretch'):
+        st.session_state['periods_settings_resets'] = resets + 1
+        st.rerun()
+    settings = st.data_editor(
+        defaults, key=key, hide_index=True, num_rows='fixed', width='stretch',
+        column_order=['model', 'score', 'top-k', 'W', "W'", 'threshold type', 'threshold'],
+        disabled=['model', 'score'],
+        column_config={
+            'top-k': st.column_config.SelectboxColumn('top-k', options=options['top-k'],
+                                                      help="Sensors averaged (likelihood only); 'mean': all of them."),
+            'W': st.column_config.SelectboxColumn('W', options=options['W'], help='Long window of the likelihood.'),
+            "W'": st.column_config.SelectboxColumn("W'", options=options["W'"], help='Short window of the likelihood.'),
+            'threshold type': st.column_config.SelectboxColumn('threshold type', options=['absolute', 'percentile'],
+                                                               required=True),
+            'threshold': st.column_config.NumberColumn(
+                'threshold', required=True, format='%.5g',
+                help='absolute: score > threshold (likelihood in [0.5, 1]); percentile: score above its '
+                     'threshold-th percentile on the test split (0–100).'),
+        })
+    # The windows and top-k only matter for the likelihoods: a value left empty falls back to the default
+    for column in ('top-k', 'W', "W'"):
+        settings[column] = settings[column].where(settings[column].notna(), defaults[column])
+    return settings
+
+
 st.set_page_config(page_title='Grid-search explorer', page_icon=':material/monitoring:', layout='wide')
 st.title('Grid-search results explorer')
 st.navigation([
     st.Page(folder_page, title='Results folder', icon=':material/folder_open:', url_path='folder', default=True),
     st.Page(merged_page, title='Merged file', icon=':material/merge:', url_path='merged'),
+    st.Page(time_series_page, title='Time series', icon=':material/show_chart:', url_path='time_series'),
 ], position='top').run()
