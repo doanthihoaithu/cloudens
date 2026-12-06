@@ -13,6 +13,8 @@ ClouDens is an ensemble-based anomaly detection framework built on spatio-tempor
 
 Thu T. H. Doan, Mohammad Saiful Islam, Andriy Miranskyy, Ngoc-Thanh Nguyen, Rogardt Heldal, and Patrizio Pelliccione
 
+**Manuscript (LaTeX source):** [doanthihoaithu/ClouDens_TNSM2026](https://github.com/doanthihoaithu/ClouDens_TNSM2026), the GitHub repository synchronized with the Overleaf project — *private, accessible to the authors only.*
+
 
 ## 🔍 Overview
 
