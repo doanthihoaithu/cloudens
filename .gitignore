@@ -24,3 +24,6 @@ overleaf_manuscript
 likelihood_scores
 tnsm_infor
 .analysisignore
+
+# Archive of the result files (src/pack_results.py)
+cloudens_results.tar.gz

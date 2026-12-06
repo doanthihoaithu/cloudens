@@ -171,6 +171,7 @@ Each file wraps one forecasting model behind a common train/predict interface. T
 - **`contribution_analysis.py`** — evidence for the contributions of the paper from a merged grid-search file (per experiment cell, best configuration of every model).
 - **`compare_forecast_baselines.py`** — compares the forecasting errors of the models with naive forecasts (persistence, mean) of the same data.
 - **`plotting/plot_figures.py`** — time-series and detected-anomaly figures for a chosen model / subset / window.
+- **`pack_results.py`** — packs the result files behind the tables and figures of the paper into `cloudens_results.tar.gz`, to rebuild them without retraining (§9).
 - **`plotting/plot_imputation_*.py`** — imputation-strategy figures (zero / mean / median) from a merged grid-search file, e.g. `python src/plotting/plot_imputation_heatmap_windows.py merged_results/hpc.csv.gz out.pdf`.
 - **`plotting/plot_fpr.py`** — false-positive-rate comparison figure (earlier version of the paper).
 - **`figure_style.py`** — figure sizes and font sizes of the paper, shared by the matplotlib figures and the results explorer.
@@ -326,7 +327,10 @@ python src/time_graph_construction.py                                           
 bash slurm/collect_likelihood_scores.sh trained_models_log1p likelihood_scores           # -> likelihood_scores.tar.gz (extract on the analysis machine)
 ```
 
-**6. Tables and figures** — copy `merged_results/`, `likelihood_scores/` and `data/` to the analysis machine and run the explorer (§6.6):
+**6. Tables and figures** — copy `merged_results/`, `likelihood_scores/` and `data/` to the analysis machine and run the explorer (§6.6).
+
+*Without retraining:* the result files of steps 4–5 (merged tables, ensembles, graph construction times, likelihood scores) are packed by `python src/pack_results.py` into `cloudens_results.tar.gz` (~515 MB, with `RESULTS_README.md` and `SHA256SUMS`); extract it in the project root and skip steps 1–5 (the time-series page still needs the dataset, §3, preprocessed with `python src/run_preprocessing.py`). `--trim` leaves out the `global` score files, `--check` lists the files only.
+
 ```bash
 streamlit run streamlit_result_visualization/results_explorer_app.py
 ```
