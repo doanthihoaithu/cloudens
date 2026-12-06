@@ -19,3 +19,8 @@ plot_results
 # Cited paper PDFs (kept locally; references/references.bib is tracked)
 references/papers/*.pdf
 overleaf_manuscript
+# Local-only: likelihood scores copied from the HPC (slurm/collect_likelihood_scores.sh),
+# reviewer correspondence, local analysis settings
+likelihood_scores
+tnsm_infor
+.analysisignore
