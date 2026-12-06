@@ -3,6 +3,8 @@
 data
 .hydra
 trained_models
+trained_models_log1p
+merged_results
 **/__pycache__/
 conf/config.yaml
 *.out
@@ -14,3 +16,6 @@ plot_results
 .codegraph
 **/.DS_Store
 .claude
+# Cited paper PDFs (kept locally; references/references.bib is tracked)
+references/papers/*.pdf
+overleaf_manuscript

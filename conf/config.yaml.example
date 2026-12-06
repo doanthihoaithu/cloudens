@@ -15,15 +15,20 @@ modeling:
 supported_models: ['GRU','A3TGCN']
 supported_sliding_windows: [6, 12, 18, 24, 30]
 # Graph-based models: the only ones null_padding_feature / null_padding_target apply to
-graph_models: ['A3TGCN', 'GDN', 'GST_PRO', 'STGformer']
+graph_models: ['A3TGCN', 'GDN', 'GST_PRO', 'STGformer', 'MAGE', 'BigST']
 
 evaluation:
-  retrain: true
+  retrain: false
   retest:  false
   re_calculate_mahalanobis: false
+  mahalanobis_reference: 'train_valid'  # set the Mahalanobis mean/covariance are fitted on: 'train', 'valid', 'train_valid' (clean windows of both) or 'test'
+  mahalanobis_covariance: 'ledoit_wolf'  # 'empirical', 'ledoit_wolf' (shrinkage) or 'pca' (Hotelling T² + SPE/Q)
+  mahalanobis_min_variance: 1e-6         # drop dimensions whose reference variance is <= this before fitting
+  mahalanobis_pca_variance: 0.95      # 'pca' only: share of variance kept in the principal subspace
+  mahalanobis_pca_quantile: 0.99      # 'pca' only: quantile of T² / Q on the reference errors used to scale them
   top_k_contribution: 5
-  use_model: 'AnomalyTransformer' # 'A3TGCN' or 'GRU', 'GDN', 'TranAD', 'OmniAnomaly', 'USAD','MTAD-GAT','GST_PRO','AnomalyTransformer'
-  null_padding_feature: false
+  use_model: 'STGformer' # 'A3TGCN' or 'GRU', 'GDN', 'TranAD', 'OmniAnomaly', 'USAD','MTAD-GAT','GST_PRO','AnomalyTransformer'
+  null_padding_feature: true
   null_padding_target: false
   train_batch_size: 16 # 16  # training batch size
   evaluation_batch_size: 32
@@ -32,13 +37,22 @@ evaluation:
   nab_scoring_profiles: [ "standard", "reward_fn" ] # Options: "standard", "reward_fn"
   model_save_path: "trained_models/"
   epochs: 30
-  post_processing_strategies: ['likelihood', 'mahalanobis']
-  topks: [1]
+  post_processing_strategies: ['likelihood', 'likelihood_mahalanobis', 'mean_reconstruction_errors']  # 'likelihood', 'likelihood_mahalanobis', 'mahalanobis', 'mean_reconstruction_errors'
+  topks: [1,2,3,4,5, null]  # number of largest sensor scores averaged per timestamp; null = mean over all sensors (e.g. [1, null])
+  # error normalisation before top-k: 'per_node' (median/IQR per node, as GDN does per sensor) or 'global' (one median/IQR
+  # for all nodes). Training runs the scores and grid search for each; the ensemble / plotting / analysis scripts use the first
+  score_normalizations: ['per_node', 'global']
   distribution_anomaly_thresholds: [99.5, 99.6, 99.7, 99.8, 99.9]
 #  mahalanobis_anomaly_thresholds: [99.6, 99.7, 99.8]
   anomaly_thresholds: [0.998, 0.9985, 0.999, 0.9997, 0.99975, 0.9998]
-  long_windows: [30]
-  short_windows: [2]
+  # Likelihood strategies: 'absolute' = likelihood > each anomaly_thresholds value (past scores only);
+  # 'percentile' = above each distribution_anomaly_thresholds percentile of the split, like mahalanobis
+  likelihood_threshold_mode: ['absolute', 'percentile']  # 'absolute' or 'percentile'
+  score_threshold_mode: ['absolute', 'percentile']  # 'absolute' or 'percentile'
+  score_absolute_num_thresholds: 5
+  score_absolute_min_gap: 0.1
+  long_windows: [30,40,50,60,70]
+  short_windows: [2,3,4,5,6]
   ensembles:
 #    http_codes: [ '5xx','4xx' ] # http codes can be 1xx, 2xx, 3xx, 4xx, 5xx
 #    aggregations: [ 'count', 'avg', 'min', 'max' ]
@@ -67,14 +81,16 @@ data_preparation_pipeline:
   null_padding_target: ${evaluation.null_padding_target}
   null_padding_feature: ${evaluation.null_padding_feature}
   fill_nan: ${evaluation.fill_nan}
+  log_transform: true   # log1p of the counts before MinMax scaling; results go to <model_save_path>_log1p/
+  train_valid_ratio: 0.8  # chronological share of the training period used for training; the rest is validation
   feature_subsets:
 #    http_codes: ['5xx','4xx'] # http codes can be 1xx, 2xx, 3xx, 4xx, 5xx
 #    aggregations: ['count','avg','min','max']
-    http_codes: [ '5xx'] # http codes can be 1xx, 2xx, 3xx, 4xx, 5xx
+    http_codes: [ '4xx'] # http codes can be 1xx, 2xx, 3xx, 4xx, 5xx
     aggregations: ['count']
   features_prep:
     filter:
-      http_codes: ['5xx'] # http codes can minbe 1xx, 2xx, 3xx, 4xx, 5xx
+      http_codes: ['4xx'] # http codes can minbe 1xx, 2xx, 3xx, 4xx, 5xx
       aggregations: ['count'] # aggregations can be ['count', 'avg', 'min', 'max',' median', 'std', 'kurtosis', 'skewness']
 
   ground_truth_labels:
@@ -111,18 +127,18 @@ plotting:
   nab_profiles: ['standard', 'low_fn']
 
 multiple_evaluation:
-  models: ['AnomalyTransformer'] # 'A3TGCN','GDN',
+  models: ['BigST']  # also: 'MAGE','AnomalyTransformer','GRU','A3TGCN','STGformer','GDN'
 #  models: ['GRU']
   slide_wins: ${supported_sliding_windows}
-#  slide_wins: [6]
+#  slide_wins: [30]
   subsets:
-    http_codes: [ '5xx']
+    http_codes: [ '5xx','4xx']
 #    http_codes: ['4xx']
-    aggregations: [ 'count']
+    aggregations: ['count', 'avg', 'min', 'max']
 #    aggregations: ['count']
   fill_nan_values: ['zero','mean','median']
 #  fill_nan_values: ['zero']
-  null_padding_feature: [true]
+  null_padding_feature: [true, false]
   null_padding_target: [false]
 
 model_configs:
@@ -131,7 +147,7 @@ model_configs:
     slide_win: ${evaluation.slide_win}
     null_padding_target: false
     null_padding_feature: false
-    score_mode: 'forecast'      # 'forecast' or 'association' (results go to AnomalyTransformer_<score_mode>/)
+    score_mode: 'forecast'      # 'forecast' (results in AnomalyTransformer/) or 'association' (AnomalyTransformer_association/)
     score_temperature: 1.0      # τ in Softmax(-AssocDisc * τ), used only when score_mode == 'association'
   GST_PRO:
     model_filename: 'GST_PRO_model.pt'
@@ -169,16 +185,42 @@ model_configs:
   STGformer:
     model_filename: 'STGformer_model.pt'
     slide_win: ${evaluation.slide_win}
+    # Graphs averaged over sliding windows of this many steps (official kernel_size): 1 = one graph per
+    # step; slide_win = one graph shared by all steps, as the official code for large graphs (~2400 nodes
+    # here). Results go to STGformer_pool<k>/ when > 1
+    temporal_kernel_size: ${evaluation.slide_win}
+    null_padding_target: ${evaluation.null_padding_target}
+    null_padding_feature: ${evaluation.null_padding_feature}
+  MAGE:
+    model_filename: 'MAGE_model.pt'
+    slide_win: ${evaluation.slide_win}
+    # Official defaults (Ma et al., NeurIPS 2025): mixture of 16 adaptive graph experts, top-4 per node
+    model_dim: 128
+    num_experts: 16
+    graph_dim: 32
+    topk: 4
+    null_padding_target: ${evaluation.null_padding_target}
+    null_padding_feature: ${evaluation.null_padding_feature}
+  BigST:
+    model_filename: 'BigST_model.pt'
+    slide_win: ${evaluation.slide_win}
+    # Official defaults (Han et al., PVLDB 2024): 3 linearised spatial convolutions, 64 random features
+    hid_dim: 32
+    node_dim: 32
+    num_layers: 3
+    tau: 0.25
+    random_feature_dim: 64
+    # Spatial regulariser on the operational-context graph (official --use_spatial, off in its default run):
+    # true = BigST with the context graph, results in BigST_..._spatial/; false = learned graph only (BigST_.../)
+    use_spatial: true
     null_padding_target: ${evaluation.null_padding_target}
     null_padding_feature: ${evaluation.null_padding_feature}
   GRU:
     model_filename: 'GRU_autoencoder.h5'
-#    encoding_dim: 32
-#    learning_rate: 0.01
-#    dropout_rate: 0.3
-#    layer_cnt: 7
-#    cell_cnt: 16 #16
-#    patience: 10
+    hidden_units: 64
+    layer_dim: 3            # number of stacked GRU layers
+    dropout: 0.0           # applied between GRU layers only, so it has no effect when layer_dim == 1
+    learning_rate: 0.001   # Adam
     loss_function: "mse"
     null_padding_target: false
     null_padding_feature: false
