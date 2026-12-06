@@ -179,7 +179,7 @@ Each file wraps one forecasting model behind a common train/predict interface. T
 Everything is driven by one Hydra config (seed your own from `conf/config.yaml.example`, see §2.4). Key sections:
 
 - **`modeling.random_seed`** — global random seed.
-- **`evaluation`** — single-model settings: `use_model` (e.g. `GRU`, `AnomalyTransformer`, `A3TGCN`, `BigST`), `slide_win`, `fill_nan` strategy, `null_padding_feature` (sparsity indicator), batch size, epochs, `nab_scoring_profiles`, `post_processing_strategies` (e.g. `likelihood`, `mahalanobis`), thresholds, `model_save_path`.
+- **`evaluation`** — single-model settings: `use_model` (e.g. `GRU`, `AnomalyTransformer`, `A3TGCN`, `BigST`), `slide_win`, `fill_nan` strategy, `null_padding_feature` (sparsity indicator), batch size, epochs, `post_processing_strategies` (e.g. `likelihood`, `mahalanobis`), thresholds, `model_save_path`.
 - **`data_preparation_pipeline`** — subset selection (`features_prep.filter.http_codes`/`aggregations`, or `feature_subsets` with `multiple_preprocessing: true`), `log_transform` (results then go to `<model_save_path>_log1p/`), paths to the input parquet / labels, train/test dates.
 - **`multiple_evaluation`** — the sweep grid (`models`, `slide_wins`, `subsets`, `fill_nan_values`, `null_padding_feature`) of `run_training_multiple_models.py`.
 - **`model_configs`** — per-model settings, e.g. `BigST.use_spatial` (operational-context graph as spatial regularizer, weight 0.3) and the hyperparameters of the paper (A3T-GCN: 32 hidden channels; GRU: 3 layers × 64 units; Anomaly Transformer: 3 layers, d = 64, 4 heads; BigST: 3 layers, 32 hidden / node dimensions, 64 random features, τ = 0.25).
@@ -230,7 +230,7 @@ The explorer reads a results folder or a merged file and renders the figures of 
 
 | Figure of the paper | Produced by |
 |---|---|
-| `overview_revised.pdf`, `graph_with_weights.pdf`, `api_signals_to_mtsad.pdf` | diagrams (draw.io) |
+| `overview_revised.pdf`, `graph_with_weights.pdf`, `api_signals_to_mtsad.pdf` | diagrams drawn in draw.io: [source file](https://drive.google.com/file/d/1ClFqHe5A872l8bP3foXVqs2-thTvJ_F4/view?usp=sharing) (Google Drive) |
 | `time_series_5xx_count_zero_6.5in_anomalies_7_12_15.pdf` | explorer, *Time series* page |
 | `anomaly_periods_5xx_count_zero_w30_per_node_7_12_15.pdf` | explorer, *Time series* page (anomaly periods) |
 | `results_by_window_VUS-PR.pdf`, `results_by_window_AUC-PR.pdf` | explorer, results by window size |
