@@ -3,3 +3,5 @@
 [server]
 # Rerun the app automatically when its source file is saved
 runOnSave = true
+# Merged files of the HPC grid searches (hpc.csv.gz ~250 MB) exceed the default upload limit of 200 MB
+maxUploadSize = 1024

@@ -1,10 +1,11 @@
 # ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring
 
+[![TNSM](https://img.shields.io/badge/IEEE%20TNSM-accepted-brightgreen.svg)](https://www.comsoc.org/publications/journals/ieee-tnsm)
 [![arXiv](https://img.shields.io/badge/arXiv-2607.18127-b31b1b.svg)](https://arxiv.org/abs/2607.18127)
 [![dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.5281%2Fzenodo.14062900-blue.svg)](https://doi.org/10.5281/zenodo.14062900)
 ![python](https://img.shields.io/badge/python-3.12.2-blue.svg)
 
-This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, currently under major revision at **IEEE Transactions on Network and Service Management (TNSM)**.
+This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, accepted for publication in **IEEE Transactions on Network and Service Management (TNSM)**.
 
 ClouDens is an ensemble-based anomaly detection framework built on spatio-temporal graph neural networks (ST-GNNs), with features tailored for large-scale cloud telemetry. This repository includes scripts for every step of the pipeline — data pre-processing, model training, anomaly scoring, ensembling, and evaluation/plotting — configured end-to-end with [Hydra](https://github.com/facebookresearch/hydra) so experiments can be reproduced or swept from the command line.
 
@@ -15,22 +16,48 @@ Thu T. H. Doan, Mohammad Saiful Islam, Andriy Miranskyy, Ngoc-Thanh Nguyen, Roga
 
 ## 🔍 Overview
 
-![ClouDens Overview](figures/overview.png)
+![ClouDens workflow](figures/readme/overview_revised.png)
 
-This repository includes:
+Large-scale cloud systems (LCSs) continuously emit high-dimensional, multivariate telemetry describing the activities of distributed cloud services. Detecting anomalies in this telemetry is hard for three reasons: **(C1)** high dimensionality, **(C2)** complex spatio-temporal dependencies among services, and **(C3)** severe sparsity caused by intermittently active services (99.02% of the values of a `5xx` subset are inactive).
 
-- Preprocessing scripts for the IBM Cloud dataset, splitting it into per-HTTP-status-code / per-aggregation feature subsets
-- Forecasting-based model implementations: **ClouDens (A3T-GCN)** and a **GRU** baseline, 
-- Anomaly scoring on forecast errors with multiple post-processing strategies, including the *Anomaly Likelihood Function* and *Mahalanobis Distance*
-- An ensemble stage that combines scores from models trained on different feature subsets
-- Evaluation via NAB scores (`standard` / `reward_fn` profiles), AUC-PR/VUS-PR, precision, recall, and false-positive-rate metrics, plus plotting and LaTeX table generation for the paper's figures/tables
+ClouDens is an *operational context-aware* anomaly detection framework that addresses these challenges in three modules:
+
+1. **Telemetry decomposition and pre-processing** — the pivoted telemetry is split into semantically coherent subsets by HTTP status-code group (`4xx`, `5xx`) and aggregation function (`count`, `avg`, `min`, `max`); inactive values are imputed (zero, mean or median).
+2. **Context-aware spatio-temporal forecasting** — for each subset, an *operational-context graph* is built from the contextual attributes encoded in the API activity names (no numerical telemetry is used); each node carries its metric value and an optional binary *sparsity indicator*. A Spatio-Temporal Graph Neural Network (STGNN) backbone forecasts the next value. ClouDens is model-agnostic: A3T-GCN and BigST are used as representative backbones.
+3. **Anomaly scoring with ensemble post-processing** — the mean absolute forecasting error of a subset is its continuous anomaly score (evaluated with AUC-PR and VUS-PR); the *Likelihood Function* turns it into a likelihood score that is thresholded at a fixed percentile (p = 99.7) and the subset-level decisions are fused by *one-vote (OR)* ensembling (evaluated with the NAB score and the confusion matrix).
+
+<p align="center">
+  <img src="figures/readme/graph_with_weights.png" width="48%" alt="Operational-context graph">
+</p>
+
+*Operational-context graph: nodes are API activities; edges link activities of the same component and endpoint, weighted (0.8 / 0.6 / 0.2) by shared HTTP method and communication role.*
+
+### Key results
+
+Evaluated on the [IBM Cloud Telemetry Dataset](https://doi.org/10.5281/zenodo.14062900) (5 weeks of training, 3 months of testing, 19 ground-truth anomaly windows) against two temporal-only baselines, GRU and Anomaly Transformer:
+
+- Graph-based forecasting within ClouDens outperforms the temporal-only baselines in VUS-PR and NAB score on the `5xx count` subset. In the main setting, the best configuration, **ClouDens-BigST-ctx\***, reaches a **Low-FN NAB score of 22.95**, more than twice the **11.05** of the strongest temporal-only baseline, and detects 7 instead of 5 anomaly windows under the same alarm budget.
+- Operational-context modeling, sparsity imputation and the choice of forecasting backbone have *telemetry-dependent* effects: no single STGNN backbone dominates across subsets.
+- Subset-level ensembling broadens anomaly coverage at the cost of additional false positives.
+
+![VUS-PR across sliding-window sizes](figures/readme/results_by_window_VUS-PR.png)
+
+*VUS-PR across sliding-window sizes on `4xx count` and `5xx count`. Suffix `-ctx`: BigST with the operational-context graph (A3T-GCN always uses it); `*`: with the sparsity indicator.*
+
+### What this repository contains
+
+- Pre-processing of the IBM Cloud dataset into per-HTTP-status-code / per-aggregation telemetry subsets, operational-context graph construction, sparsity imputation
+- Forecasting models behind one train/predict interface: the STGNN backbones **A3T-GCN** and **BigST** (with or without the operational-context graph and the sparsity indicator), the temporal-only baselines **GRU** and **Anomaly Transformer**, and further models explored during development (GDN, TranAD, OmniAnomaly, USAD, MTAD-GAT, GST-Pro, STGformer, STformer, MAGE)
+- Anomaly scoring (mean forecasting error, Likelihood Function, Mahalanobis distance), a grid search over the scoring parameters, and subset-level ensembling
+- Evaluation with AUC-PR, VUS-PR, NAB scores (Standard and Reward Low FN profiles) and the confusion matrix
+- Slurm scripts for the HPC runs, and a Streamlit results explorer that produces the figures of the paper
 
 ---
 
 ## 1 Requirements
 
-- **Python Version**: Python 3.12.2
-- **Operating System**: Windows, macOS, or Linux
+- **Python**: 3.11 or 3.12 (the paper's experiments ran with Python 3.11.6, PyTorch 2.12.1 and CUDA 12.6 on an NVIDIA A100 80 GB GPU; Python 3.12.2 is used for the analysis)
+- **Operating System**: Linux (HPC cluster with Slurm for training), Windows or macOS for the analysis and the results explorer
 - **Tools**: Python, `pip`, a terminal
 
 ## 2 Setup Instructions
@@ -41,44 +68,43 @@ git clone https://github.com/doanthihoaithu/cloudens.git
 cd cloudens
 ```
 
-### 2.2 Verify Python Version
-```bash
-python --version
-```
-If Python 3.12.2 is not installed, download it from the [official Python website](https://www.python.org/downloads/release/python-3122/).
-
-### 2.3 Create and Activate a Virtual Environment
+### 2.2 Create and Activate a Virtual Environment
 ```bash
 python -m venv venv
 ```
 - **Windows**: `venv\Scripts\activate`
 - **macOS/Linux**: `source venv/bin/activate`
 
-### 2.4 Install Dependencies
+### 2.3 Install Dependencies
 ```bash
 pip install -r requirements.txt
+pip install streamlit altair vl-convert-python   # results explorer (§6.6) only
 ```
-Key dependencies: `torch`, `torch_geometric`, `torch-geometric-temporal` (model implementations), `tensorflow`/`keras` (GRU baseline), `hydra-core`/`omegaconf` (configuration), `pandas`/`pyarrow`/`fastparquet` (data I/O), `scikit-learn`/`scipy` (scaling, Mahalanobis distance), `matplotlib` (plotting).
+Key dependencies: `torch`, `torch_geometric`, `torch-geometric-temporal` (STGNN models), `tensorflow`/`keras` (GRU baseline), `hydra-core`/`omegaconf` (configuration), `pandas`/`pyarrow`/`fastparquet` (data I/O), `scikit-learn`/`scipy` (scaling, Mahalanobis distance), `matplotlib` (figures).
 
-### 2.5 Create Your Local Config
+### 2.4 Create Your Local Config
 `conf/config.yaml` is git-ignored (it's the file you'll edit for your own runs). Seed it from the tracked example:
 ```bash
 cp conf/config.yaml.example conf/config.yaml
 ```
 
-### 2.6 Directory Structure
+### 2.5 Directory Structure
 ```plaintext
-cloudens_ad/
-├── conf/                     # config.yaml.example (tracked) + your local config.yaml (git-ignored)
-├── src/                      # Source code (see §4)
-├── data/                     # git-ignored — populate as described in §3
-│   ├── massaged/             # Pivoted input data (pivoted_data_all.parquet, ...)
-│   ├── labels/                # Anomaly window labels (anomaly_windows.csv)
-├── experimental_results/     # Aggregated result CSVs referenced by the paper
-├── figures/                   # Generated + paper figures (figures/for_paper/ holds camera-ready versions)
-├── trained_models/           # git-ignored — models, scores, and grid-search outputs (see §6)
+cloudens/
+├── conf/                         # config.yaml.example (tracked) + your local config.yaml (git-ignored)
+├── src/                          # source code (see §4)
+│   ├── model_wrappers/           # forecasting models behind one train/predict interface
+│   └── metrics/                  # VUS-PR / range-based metrics
+├── streamlit_result_visualization/  # results explorer + merging of grid-search results (see §6.6)
+├── data/                         # git-ignored — populate as described in §3
+│   ├── massaged/                 # pivoted input data (pivoted_data_all.parquet), extracted subsets
+│   └── labels/                   # anomaly window labels (anomaly_windows.csv)
+├── experimental_results/         # aggregated result CSVs
+├── figures/                      # generated figures; figures/readme/ holds the figures of this README
+├── slurm_script_*.sh             # Slurm wrappers of the commands of §6 (see §8)
+├── trained_models[_log1p]/       # git-ignored — models, scores and grid-search outputs (see §7)
+└── merged_results/               # git-ignored — merged grid-search tables, ensembles, analyses
 ```
-These directories (other than `data/`, populated in §3) already exist in the repo; `data/`, `trained_models/`, and `conf/config.yaml` are git-ignored since they're either downloaded inputs or generated outputs.
 
 ## 3 Data Source
 The data required for this project is provided in the following dataset:
@@ -93,153 +119,184 @@ curl -L -o data/labels/anomaly_windows.csv https://zenodo.org/records/14062900/f
 curl -L -o data/massaged/pivoted_data_all.parquet https://zenodo.org/records/14062900/files/pivoted_data_all.parquet?download=1
 ```
 
+Following the protocol of Islam *et al.*, January 26 – February 29, 2024 is used for training (30% of it for validation) and March 1 – May 31, 2024 for testing. The test period contains 19 ground-truth anomaly windows (967 of 26,488 timestamps, ≈3.65%) from three sources: Issue Tracker, Instant Messenger and Test Log. Each `5xx` subset has 2,406 features (99.02% sparsity), each `4xx` subset 4,085 features (94.74% sparsity).
+
+![Aggregated 5xx count telemetry over the test period](figures/readme/time_series_5xx_count_zero_6.5in_anomalies_7_12_15.png)
+
+*Aggregated (normalized) `5xx count` telemetry over the test period, with the ground-truth anomaly windows colored by source.*
+
 ## 4 Source Code (`src/`)
 
 ### 4.1 Data pipeline
-- **`preprocessing.py`** — Core data-preparation built-ins: loads a feature subset, builds the adjacency matrix (`build_adjacency_matrix_no_group`), and filters training/testing anomaly windows.
-- **`ibm_dataset_loader.py`** — `IBMDatasetLoader` class: the central object that loads a feature subset's parquet/labels, builds train/test tensors, scales features, and exposes metadata (node ids, test index, test labels) consumed by every downstream script.
-- **`run_preprocessing.py`** — Hydra entrypoint. Extracts and saves one or many feature subsets to `data/massaged/extracted/<subset>/` based on `data_preparation_pipeline` in the config.
+- **`preprocessing.py`** — core data preparation: loads a telemetry subset, builds the operational-context adjacency matrix, and filters the training/testing anomaly windows.
+- **`ibm_dataset_loader.py`** — `IBMDatasetLoader`: loads a subset's parquet/labels, builds the train/valid/test tensors, imputes and scales the features (optional `log1p` of the counts), adds the sparsity indicator, and exposes the metadata (node ids, test index, test labels) used by every downstream script.
+- **`run_preprocessing.py`** — Hydra entrypoint. Extracts one or many telemetry subsets to `data/massaged/extracted/<subset>/` according to `data_preparation_pipeline`.
+- **`time_graph_construction.py`** — times the construction of the operational-context graph of every subset (naive vs. grouped implementation; cost analysis, EQ3).
 
 ### 4.2 Models (`src/model_wrappers/`)
-Each file wraps one forecasting architecture behind a common train/predict interface used by the training scripts:
+Each file wraps one forecasting model behind a common train/predict interface. The models evaluated in the paper:
 
-- `A3TGCNWrapper.py` — A3T-GCN (ClouDens' base model) — attention temporal graph convolutional network
-- `GRUWrapper.py` — GRU-based sequence autoencoder baseline
-- `GDNWrapper.py` — GDN, Graph Deviation Network
-- `TranADWrapper.py` — TranAD, two-decoder Transformer for next-step forecasting
-- `AnomalyTransformerWrapper.py` — Anomaly Transformer (anomaly-attention blocks)
-- `OmniAnomalyWrapper.py` — OmniAnomaly, stochastic recurrent neural network
-- `USADWrapper.py` — USAD, unsupervised anomaly detection via adversarial autoencoders
-- `MTADGATWrapper.py` — MTAD-GAT, multivariate anomaly detection via graph attention networks
-- `GSTPROWrapper.py` — GST-Pro, graph spatiotemporal process model
+| Paper name | Wrapper | Results folder |
+|---|---|---|
+| GRU | `GRUWrapper.py` | `GRU/` |
+| Anom.Trans. | `AnomalyTransformerWrapper.py` (with a one-step forecasting head) | `AnomalyTransformer/` |
+| ClouDens-A3T / ClouDens-A3T\* | `A3TGCNWrapper.py` | `A3TGCN/`, `A3TGCN_null_padding_feature/` |
+| ClouDens-BigST / ClouDens-BigST\* | `BigSTWrapper.py` (`use_spatial: false`, learned graph only) | `BigST/`, `BigST_null_padding_feature/` |
+| ClouDens-BigST-ctx / ClouDens-BigST-ctx\* | `BigSTWrapper.py` (`use_spatial: true`, operational-context graph) | `BigST_spatial/`, `BigST_null_padding_feature_spatial/` |
 
-### 4.3 Training & ensembling
-- **`run_training_single_model.py`** — Hydra entrypoint. Trains/evaluates the single model + feature subset selected by `evaluation.use_model` and `data_preparation_pipeline.features_prep.filter`, runs the post-processing grid search, and writes outputs under `trained_models/`.
-- **`run_training_multiple_models.py`** — Sweeps `multiple_evaluation` (models × sliding windows × HTTP-code/aggregation subsets × NaN-fill strategies × null-padding options), calling the same training/scoring path as above for every combination.
-- **`run_ensemble_approach.py`** — Combines grid-search outputs from multiple already-trained base models/subsets into ensemble scores, using either `evaluation.ensembles.auto_combination` (all combinations up to `num_selection`) or `evaluation.ensembles.manual_combination` (a fixed subset list), per `combination_mode`.
-- **`run_ensemble_approach_new.py`** — Ensembling variant driven off a pre-computed `combined_grid_search_results_fix_fill_nan.csv` summary; it first selects each base model's *optimal* scoring hyperparameters per subset/sliding-window (via `analysis_results.py` helpers) and then ensembles those optimal configurations, rather than sweeping raw combinations.
+`*` = with the sparsity indicator (`null_padding_feature: true`). Further wrappers explored during development: `GDNWrapper.py`, `TranADWrapper.py`, `OmniAnomalyWrapper.py`, `USADWrapper.py`, `MTADGATWrapper.py`, `GSTPROWrapper.py`, `STGformerWrapper.py`, `STformerWrapper.py`, `MAGEWrapper.py`.
 
-### 4.4 Scoring & metrics
-- **`anomaly_likelihood.py`** — Computes the anomaly likelihood score from historical reconstruction error using a rolling short/long-window statistical model.
-- **`nab_scoring.py`** — Implements NAB (Numenta Anomaly Benchmark) scoring under the `standard` and `reward_fn` (a.k.a. `low_fn`) profiles.
-- **`utils.py`** — Shared built-ins: random-seed control, Mahalanobis-distance computation (with/without NaN masks), project-root resolution, JSON/numpy encoding, etc.
-- **`metrics/Metric.py`** — Abstract `Metric` base class (`name`, `score`) implemented by the metrics in `metrics/ffvus/` (VUS-PR / FFVUS range-based metrics).
+### 4.3 Training, scoring & ensembling
+- **`run_training_single_model.py`** — Hydra entrypoint. Trains the model selected by `evaluation.use_model` on the subset selected by `data_preparation_pipeline.features_prep.filter`, saves its forecasts and errors on all splits (`model_outputs.py`), computes the anomaly scores, and runs the grid search over the scoring parameters.
+- **`run_training_multiple_models.py`** — sweeps `multiple_evaluation` (models × sliding windows × subsets × imputation strategies × sparsity-indicator options) through the same path.
+- **`rerun_grid_search.py`** — re-runs the grid search of some scoring strategies from the saved anomaly scores, without retraining; `--likelihood-pr` adds AUC-PR / VUS-PR of the likelihood scores.
+- **`ensemble_subsets.py`** — subset-level ensembles from a merged grid-search table: per model, window and score normalization, the setting of each subset is chosen on the test NAB score or on the train + valid splits only (no test labels), and combinations of subsets are evaluated with one-vote (OR) and majority voting.
+- **`run_ensemble_approach.py`**, **`run_ensemble_approach_new.py`** — earlier ensembling scripts (combinations of trained base models / of their optimal configurations).
+- **`anomaly_likelihood.py`** — the Likelihood Function (short/long rolling windows W′ and W) on the anomaly scores.
+- **`nab_scoring.py`** — NAB scoring under the Standard and Reward Low FN (`reward_fn`) profiles.
+- **`metrics/`** — `Metric` base class and the VUS-PR implementation (`metrics/ffvus/`).
+- **`utils.py`** — shared helpers: random seeds, Mahalanobis distance, adjacency-matrix construction, project-root resolution, etc.
+- **`convert_anomaly_scores.py`**, **`convert_predictions_for_assembles.py`** — convert result files written as CSV by earlier versions to the smaller parquet files written now.
 
-### 4.5 Plotting & reporting
-- **`plotting_module.py`** — Visualization utilities: reconstruction-error/Mahalanobis plots, LaTeX table generators (`generate_latex_full_table`, `generate_latex_ensemble_table`, `generate_latex_selected_table`, `generate_latex_training_inference_time`), and false-discovery-rate figure generation.
-- **`plot_figures.py`** — Hydra entrypoint producing the paper's time-series and detected-anomaly figures (raw series, zoomed windows, ensemble comparisons) for a chosen model/subset/sliding-window.
-- **`plot_fpr.py`** — Hydra entrypoint generating the false-positive-rate comparison figure across models/subsets defined under `plotting.false_discovery_rate`.
-- **`analysis_results.py`** — Hydra entrypoint that merges grid-search/computation-time results across models and sliding windows, extracts each model's optimal scoring hyperparameters, and renders comparison figures/tables used across the pipeline (imported by several other scripts).
-- **`generate_latex_data.py`** — Hydra entrypoint that emits the LaTeX table sources for the paper (full results table, ensemble table, selected/optimal table, training/inference time table).
-
-### 4.6 Tests & exploration
-- **`test_model_implementation.py`** — "Overfit-a-single-batch" sanity test for every model wrapper: repeatedly trains each model on one fixed synthetic batch and asserts the loss drops below `PASS_RATIO` of its initial value within a fixed number of steps, catching broken forward/loss/backward implementations. Run with `python src/test_model_implementation.py`.
-- **`cloudens_analysis.ipynb`** — Notebook for ad hoc/exploratory analysis of results.
+### 4.4 Analysis & figures
+- **`analysis_results.py`** — merges grid-search and computation-time results across models and sliding windows and extracts each model's optimal scoring parameters.
+- **`contribution_analysis.py`** — evidence for the contributions of the paper from a merged grid-search file (per experiment cell, best configuration of every model).
+- **`compare_forecast_baselines.py`** — compares the forecasting errors of the models with naive forecasts (persistence, mean) of the same data.
+- **`plot_figures.py`** — time-series and detected-anomaly figures for a chosen model / subset / window.
+- **`plot_imputation_*.py`** — imputation-strategy figures (zero / mean / median) from a merged grid-search file, e.g. `plot_imputation_heatmap_windows.py merged_results/hpc.csv.gz out.pdf`.
+- **`figure_style.py`** — figure sizes and font sizes of the paper, shared by the matplotlib figures and the results explorer.
+- **`generate_latex_data.py`**, **`plotting_module.py`** — LaTeX tables and plotting helpers.
+- **`test_model_implementation.py`** — "overfit-a-single-batch" sanity test of every model wrapper: run with `python src/test_model_implementation.py`.
 
 ## 5 Configuration (`conf/config.yaml`)
 
-Everything is driven by one Hydra config (seed your own from `conf/config.yaml.example`, see §2.5). Key sections:
+Everything is driven by one Hydra config (seed your own from `conf/config.yaml.example`, see §2.4). Key sections:
 
 - **`modeling.random_seed`** — global random seed.
-- **`supported_models`** / **`supported_sliding_windows`** — the model names and sliding-window sizes swept by `analysis_results.py`/plotting scripts.
-- **`evaluation`** — single-model training/evaluation settings: `use_model` (one of `GRU`, `A3TGCN`, `GDN`, `TranAD`, `OmniAnomaly`, `USAD`, `MTAD-GAT`, `GST_PRO`, `AnomalyTransformer`), `slide_win`, `fill_nan` strategy, batch sizes, epochs, `nab_scoring_profiles`, `post_processing_strategies` (`likelihood`, `mahalanobis`), anomaly thresholds, and `evaluation.ensembles` (`combination_mode`, `auto_combination`, `manual_combination`) used by the ensemble scripts.
-- **`data_preparation_pipeline`** — feature-subset selection (`features_prep.filter.http_codes`/`aggregations` for a single subset, `feature_subsets` for `multiple_preprocessing: true`), NaN/null-padding handling, and paths to the input parquet/labels files and train/test date splits.
-- **`plotting`** — output directory, which model/subset combination to plot, and `false_discovery_rate` sweep settings for `plot_fpr.py`.
-- **`multiple_evaluation`** — the sweep grid (`models`, `slide_wins`, `subsets`, `fill_nan_values`, null-padding options) consumed by `run_training_multiple_models.py`.
-- **`model_configs`** — per-model settings (checkpoint filename, sliding window, null-padding overrides) for every supported model.
+- **`evaluation`** — single-model settings: `use_model` (e.g. `GRU`, `AnomalyTransformer`, `A3TGCN`, `BigST`), `slide_win`, `fill_nan` strategy, `null_padding_feature` (sparsity indicator), batch size, epochs, `nab_scoring_profiles`, `post_processing_strategies` (e.g. `likelihood`, `mahalanobis`), thresholds, `model_save_path`.
+- **`data_preparation_pipeline`** — subset selection (`features_prep.filter.http_codes`/`aggregations`, or `feature_subsets` with `multiple_preprocessing: true`), `log_transform` (results then go to `<model_save_path>_log1p/`), paths to the input parquet / labels, train/test dates.
+- **`multiple_evaluation`** — the sweep grid (`models`, `slide_wins`, `subsets`, `fill_nan_values`, `null_padding_feature`) of `run_training_multiple_models.py`.
+- **`model_configs`** — per-model settings, e.g. `BigST.use_spatial` (operational-context graph as spatial regularizer, weight 0.3) and the hyperparameters of the paper (A3T-GCN: 32 hidden channels; GRU: 3 layers × 64 units; Anomaly Transformer: 3 layers, d = 64, 4 heads; BigST: 3 layers, 32 hidden / node dimensions, 64 random features, τ = 0.25).
+- **`plotting`** — output directory and the model / subset combination to plot.
+
+Paper settings: sliding window 30 (main setting) and {6, 12, 18, 24, 30} for the window analyses, one-step horizon, batch size 16, Adam (lr 0.001), MSE loss, zero imputation in the main setting; percentile threshold p = 99.7 of the likelihood scores; W ∈ {30, 40, …, 70}, W′ ∈ {2, …, 6}.
 
 ## 6 Execution
 
-The workflow is configured end-to-end with Hydra — every script below accepts config overrides on the command line, e.g. `python src/run_training_single_model.py evaluation.use_model=A3TGCN evaluation.retrain=true`.
+Every Hydra script accepts config overrides on the command line, e.g. `python src/run_training_single_model.py evaluation.use_model=BigST evaluation.slide_win=30`.
 
-### 6.1 Preprocess feature subsets
+### 6.1 Preprocess the telemetry subsets
 ```bash
 python src/run_preprocessing.py
 ```
-With `data_preparation_pipeline.multiple_preprocessing: false`, this extracts the single subset defined by `features_prep.filter`. With `true`, it iterates over every `http_codes` × `aggregations` combination in `feature_subsets`. Output lands in `data/massaged/extracted/<subset>/` (`adjacency_matrix.npy`, `filtered_raw_data.parquet`, `meta_data.json`).
+Output: `data/massaged/extracted/<subset>/` (`adjacency_matrix.npy`, `filtered_raw_data.parquet`, `meta_data.json`).
 
-### 6.2 Train a single model on a single feature subset
+### 6.2 Train and score one model on one subset
 ```bash
 python src/run_training_single_model.py
 ```
-Uses `evaluation.use_model` and `data_preparation_pipeline.features_prep.filter` to pick the model and subset, trains it, runs the post-processing grid search, and writes results to `trained_models/window_<slide_win>/<subset>/.../<model>/` (see §7 for the exact layout).
 
-### 6.3 Sweep many models/subsets/sliding windows
+### 6.3 Sweep models / subsets / sliding windows
 ```bash
 python src/run_training_multiple_models.py
 ```
-Iterates over every combination in `multiple_evaluation` (models × sliding windows × HTTP-code/aggregation subsets × NaN-fill strategies × null-padding options), calling the same training/scoring path as §6.2 for each. This is what the paper's full grid of results was generated from — expect a long run.
+This is what the paper's full grid of results was generated from — expect a long run (on the HPC, see §8).
 
-### 6.4 Ensemble base-model outputs
+### 6.4 Merge the grid-search results
 ```bash
-python src/run_ensemble_approach.py
+python streamlit_result_visualization/grid_results.py trained_models_log1p -o merged_results/hpc.csv.gz
 ```
-Combines already-trained base models/subsets per `evaluation.ensembles` (`auto_combination` or `manual_combination`, per `combination_mode`). Results are written to `trained_models/window_<slide_win>/ensemble/ensemble_final_result_<subsets>.csv`.
+One table of every grid-search row, tagged with its experiment, plus the deployment costs (`hpc_costs.csv`). The merged file can be copied from the HPC to a PC: the analyses below need no results folder.
 
-For the "optimal configuration" ensembling used in the paper (each base model's best scoring hyperparameters per subset/window, then ensembled):
+### 6.5 Ensembles and analyses
 ```bash
-python src/run_ensemble_approach_new.py
-```
-This requires `trained_models/.../combined_grid_search_results_fix_fill_nan.csv` to already exist (produced via `analysis_results.py`) — **ensure all relevant base models have been trained (§6.2/§6.3) before running either ensemble script.**
-
-### 6.5 Aggregate results and generate figures/tables
-```bash
-python src/analysis_results.py       # merge grid-search + computation-time results across models/windows, extract optimal hyperparameters
-python src/plot_figures.py           # time-series / detected-anomaly figures
+python src/ensemble_subsets.py --hpc-csv merged_results/hpc.csv.gz --workers 8   # subset-level ensembles
+python src/contribution_analysis.py merged_results/hpc.csv.gz
+python src/compare_forecast_baselines.py trained_models_log1p
+python src/time_graph_construction.py                                             # graph construction time
 ```
 
-### 6.6 Sanity-check model implementations
+### 6.6 Results explorer and figures of the paper
+```bash
+streamlit run streamlit_result_visualization/results_explorer_app.py
+```
+The explorer reads a results folder or a merged file and renders the figures of the paper with *Export as PNG / PDF* buttons; the exported file names are those used in the manuscript:
+
+| Figure of the paper | Produced by |
+|---|---|
+| `overview_revised.pdf`, `graph_with_weights.pdf`, `api_signals_to_mtsad.pdf` | diagrams (draw.io) |
+| `time_series_5xx_count_zero_6.5in_anomalies_7_12_15.pdf` | explorer, *Time series* page |
+| `anomaly_periods_5xx_count_zero_w30_per_node_7_12_15.pdf` | explorer, *Time series* page (anomaly periods) |
+| `results_by_window_VUS-PR.pdf`, `results_by_window_AUC-PR.pdf` | explorer, results by window size |
+| `imputation_heatmap_windows_column.pdf` | explorer, imputation heatmap (one-column export); `src/plot_imputation_heatmap_windows.py` for the two-column version |
+| `subset_detections_BigST_null_padding_feature_spatial.pdf` | explorer, subset ensembles |
+| `subset_ensembles_detected_vs_reward_fn_normalized_test_global_any+majority.pdf` | explorer, subset ensembles |
+| `deployment_graph_construction_time_and_inference_per_timestamp.pdf` | explorer, deployment costs |
+
+### 6.7 Sanity-check the model implementations
 ```bash
 python src/test_model_implementation.py
 ```
 
-## 7 Output Layout (`trained_models/`)
+## 7 Output Layout (`trained_models[_log1p]/`)
 
 ```plaintext
-trained_models/
-├── window_<slide_win>/                              # one folder per sliding window (e.g. window_6)
-│   ├── no_group_<http_code>_<aggregation>/           # one folder per feature subset (e.g. no_group_5xx_count)
-│   │   ├── fill_nan_with_<zero|mean|median>/
-│   │   │   ├── <Model>/                              # e.g. GRU, A3TGCN, A3TGCN_null_padding_feature, TranAD, ...
-│   │   │   │   ├── <Model>_autoencoder.pt|.h5         # saved model checkpoint
-│   │   │   │   ├── <Model>_grid_search.csv            # NAB score per threshold / post-processing strategy
-│   │   │   │   ├── <Model>_predictions_for_assembles.csv
-│   │   │   │   ├── reconstruction_errors.npy          # raw forecast errors
-│   │   │   │   ├── mahalanobis.npy                    # cached Mahalanobis distances
-│   │   │   │   ├── mse_error.txt
-│   ├── ensemble/                                      # ensemble_final_result_<subset1>+<subset2>+....csv
-│   ├── computation_time_comparision.png
-├── merged_results/                                   # cross-window/cross-model summaries (analysis_results.py output)
-│   ├── computation_time_comparision.csv / .png
-│   ├── model_performance_across_sliding_windows.png
-│   ├── *_optimal_scoring_hyperparameters.csv
-│   ├── *_ensembles_summary_window_<n>_<profile>.csv
-│   ├── latex/                                          # generated LaTeX table sources
+trained_models_log1p/
+├── window_<w>/                                    # one folder per sliding window (6, 12, 18, 24, 30)
+│   └── no_group_<http_code>_<aggregation>/         # one folder per subset, e.g. no_group_5xx_count
+│       └── fill_nan_with_<zero|mean|median>/
+│           └── <model folder>/                     # e.g. GRU, A3TGCN_null_padding_feature, BigST_null_padding_feature_spatial
+│               ├── <Model>_model.pt                # checkpoint
+│               ├── scaled_actual_data.parquet, predicted_data.parquet, reconstruction_error.parquet
+│               ├── <Model>_anomaly_scores_<global|per_node>.parquet (+ _settings.json)
+│               ├── <Model>_grid_search_<global|per_node>.csv          # NAB / AUC-PR / VUS-PR / confusion matrix per setting
+│               ├── <Model>_predictions_for_assembles_<global|per_node>.parquet   # test decisions, used by the ensembles
+│               ├── <Model>_training_history.csv, <Model>_training_time.csv, inference_time.csv
+│               └── mse_error.txt
+├── multiple_training_runs.csv
+└── forecast_baseline_comparison.csv
 ```
-
-Each `<Model>_grid_search.csv` reports NAB scores under both the `standard` and `reward_fn` profiles across thresholds/post-processing strategies; each `ensemble_final_result_*.csv` reports the equivalent for a specific combination of ensembled feature subsets, selecting the post-processing strategy that maximizes the NAB score under each profile.
+`merged_results/` holds the merged tables (`hpc.csv.gz`, `*_costs.csv`) and the outputs of §6.5 (`ensemble_subsets*/`, `contribution_analysis/`, `graph_construction/`).
 
 ## 8 Running on a Cluster (Slurm)
 
-Five ready-to-adapt Slurm scripts at the repo root wrap the commands from §6 (update `--mail-user`, partition/GPU flags, and the `torch210_new` venv path for your cluster):
+Slurm scripts at the repo root wrap the commands of §6 (update the partition / GPU flags, `--mail-user` and the virtual-environment path for your cluster):
 
-- `slurm_script_new.sh` — `python src/run_training_single_model.py`
-- `slurm_script_multiple_training.sh` — `python src/run_training_multiple_models.py`
-- `slurm_script_essembles.sh` — `python src/run_ensemble_approach_new.py`
-- `slurm_script_plot.sh` — `python src/plot_fpr.py`
-- `slurm_script_latex_tables.sh` — `python src/generate_latex_data.py`
+| Script | Runs |
+|---|---|
+| `slurm_script_new.sh` | `src/run_training_single_model.py` |
+| `slurm_script_multiple_training.sh` | `src/run_training_multiple_models.py` |
+| `slurm_script_train_combined_subset.sh` | training on a combined subset (`5xx 4xx count`, ablation EQ2) |
+| `slurm_script_rerun_grid_search.sh`, `slurm_script_likelihood_pr.sh` | `src/rerun_grid_search.py` (AUC-PR / VUS-PR of the likelihood with the latter) |
+| `slurm_script_merge_results.sh`, `slurm_script_merge_combined_subsets.sh` | `streamlit_result_visualization/grid_results.py` |
+| `slurm_script_ensemble_subsets.sh` | `src/ensemble_subsets.py` |
+| `slurm_script_convert_scores.sh` | `src/convert_anomaly_scores.py` |
+| `slurm_script_essembles.sh`, `slurm_script_plot.sh`, `slurm_script_latex_tables.sh` | earlier ensembling, FPR figure, LaTeX tables |
+
+`collect_likelihood_scores.sh` gathers the likelihood scores of GRU, ClouDens-A3T\* and ClouDens-BigST-ctx\* into one archive for the *Time series* page of the explorer.
 
 ## Notes for Replicability
 
-- Use Python 3.12.2 to avoid compatibility issues.
-- Keep `requirements.txt` up to date if new dependencies are added.
-- `conf/config.yaml`, `data/`, and `trained_models/` are git-ignored — set them up per §2.5/§3 rather than expecting them from a fresh clone.
-- Train all base models/subsets you intend to ensemble (§6.2/§6.3) before running the ensemble scripts (§6.4).
+- `conf/config.yaml`, `data/`, `trained_models*/` and `merged_results/` are git-ignored — set them up per §2.4 / §3 rather than expecting them from a fresh clone.
+- The NAB results of the paper use, for each model, the Likelihood-Function windows W, W′ with the best test Low-FN NAB score under an identical tuning budget (best achievable performance); the paper also reports a selection on the train + valid splits only, without test labels (`selection: train_valid` in `ensemble_subsets.py`). AUC-PR and VUS-PR are threshold-free.
+- Train all models / subsets you intend to ensemble before running the ensemble scripts.
 
 
 ## Citation
 
-If you use ClouDens or this replication package in your research, please cite our paper:
+If you use ClouDens or this replication package in your research, please cite our paper (accepted at IEEE TNSM):
+
+```bibtex
+@article{doan2026cloudens,
+      title={ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring},
+      author={Thu T. H. Doan and Mohammad Saiful Islam and Andriy Miranskyy and Ngoc-Thanh Nguyen and Rogardt Heldal and Patrizio Pelliccione},
+      journal={IEEE Transactions on Network and Service Management},
+      year={2026},
+      note={Accepted, to appear}
+}
+```
+
+The preprint is also available on arXiv:
 
 ```bibtex
 @misc{doan2026cloudensoperationalcontextawareanomaly,

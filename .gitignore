@@ -18,3 +18,4 @@ plot_results
 .claude
 # Cited paper PDFs (kept locally; references/references.bib is tracked)
 references/papers/*.pdf
+overleaf_manuscript
