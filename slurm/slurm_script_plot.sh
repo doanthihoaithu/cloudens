@@ -12,7 +12,7 @@
 
 module load python
 source torch210/bin/activate
-python src/plot_fpr.py
+python src/plotting/plot_fpr.py
 deactivate
 
 

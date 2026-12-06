@@ -50,7 +50,7 @@ IGNORED_MODEL_FAMILIES = {'MAGE', 'STGformer'}
 IGNORED_MODEL_FOLDERS = {'AnomalyTransformer_association'}
 
 
-# Subsets combining two http codes (e.g. no_group_5xx_4xx_count, slurm_script_train_combined_subset.sh)
+# Subsets combining two http codes (e.g. no_group_5xx_4xx_count, slurm/slurm_script_train_combined_subset.sh)
 COMBINED_SUBSETS = 'no_group_*xx_*xx_*'
 
 

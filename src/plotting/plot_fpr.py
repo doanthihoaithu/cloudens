@@ -9,6 +9,9 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))   # src/, for its modules
+
 from ibm_dataset_loader import IBMDatasetLoader
 from plotting_module import generate_figure_for_fdr
 from utils import set_random_seed, score_normalizations
@@ -19,7 +22,7 @@ log = logging.getLogger(__name__)
 
 
 
-@hydra.main(config_path="../conf", config_name="config.yaml")
+@hydra.main(config_path="../../conf", config_name="config.yaml")
 def main(cfg: DictConfig):
     """
     Main function to preprocess the pivoted dataset, dividing into different feature subsets.

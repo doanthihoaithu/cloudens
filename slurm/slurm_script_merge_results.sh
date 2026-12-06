@@ -12,13 +12,13 @@
 
 # Merge the grid-search CSVs of a results folder into merged_results/<folder>_<timestamp>.csv.gz
 # Usage (from the project root):
-#   sbatch slurm_script_merge_results.sh [results folder] [output file] [--exclude-combined-subsets]
-#   sbatch slurm_script_merge_results.sh
-#   sbatch slurm_script_merge_results.sh trained_models
-#   sbatch slurm_script_merge_results.sh trained_models_log1p merged_results/hpc.csv.gz
-#   sbatch slurm_script_merge_results.sh trained_models_log1p merged_results/hpc.csv.gz --exclude-combined-subsets
+#   sbatch slurm/slurm_script_merge_results.sh [results folder] [output file] [--exclude-combined-subsets]
+#   sbatch slurm/slurm_script_merge_results.sh
+#   sbatch slurm/slurm_script_merge_results.sh trained_models
+#   sbatch slurm/slurm_script_merge_results.sh trained_models_log1p merged_results/hpc.csv.gz
+#   sbatch slurm/slurm_script_merge_results.sh trained_models_log1p merged_results/hpc.csv.gz --exclude-combined-subsets
 # --exclude-combined-subsets leaves out the subsets combining two http codes (no_group_5xx_4xx_<aggregation>),
-# merged apart by slurm_script_merge_combined_subsets.sh. Other options of grid_results.py are passed on too.
+# merged apart by slurm/slurm_script_merge_combined_subsets.sh. Other options of grid_results.py are passed on too.
 POSITIONAL=()
 OPTIONS=()
 for arg in "$@"; do

@@ -108,7 +108,7 @@ data_preparation_pipeline:
       end_date: '2024-05-31'         # last day of the test period
 
 # ---------------------------------------------------------------------------------------------------------
-# Figures and tables (src/plot_fpr.py, src/generate_latex_data.py, src/analysis_results.py)
+# Figures and tables (src/plotting/plot_fpr.py, src/generate_latex_data.py, src/analysis_results.py)
 # ---------------------------------------------------------------------------------------------------------
 plotting:
   use_existing_file: false             # analysis_results.py: reuse the merged computation-time CSV if it exists

@@ -1,5 +1,5 @@
 """Heatmap of VUS-PR and Low-FN NAB (mean over window sizes 6-30); Standard NAB too per model and imputation strategy.
-Usage: python plot_imputation_heatmap.py <hpc.csv.gz> <out.pdf>"""
+Usage: python src/plotting/plot_imputation_heatmap.py <hpc.csv.gz> <out.pdf>"""
 import sys
 import numpy as np
 import pandas as pd

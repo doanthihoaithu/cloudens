@@ -11,12 +11,12 @@
 #SBATCH --mail-user=thihoaithu.doan@gssi.it   # mail address
 
 # Merge the grid-search CSVs of the subsets combining two http codes (no_group_5xx_4xx_<aggregation>, run by
-# slurm_script_train_combined_subset.sh) into one file, apart from the other subsets, together with those of their
+# slurm/slurm_script_train_combined_subset.sh) into one file, apart from the other subsets, together with those of their
 # single subsets (no_group_5xx_<aggregation>, no_group_4xx_<aggregation>) of the same configurations (window,
 # fill NaN, model folder, score normalization) only, to compare the combined subsets with them.
-# Usage (from the project root): sbatch slurm_script_merge_combined_subsets.sh [results folder] [output file]
-#   sbatch slurm_script_merge_combined_subsets.sh
-#   sbatch slurm_script_merge_combined_subsets.sh trained_models_log1p merged_results/hpc_combined.csv.gz
+# Usage (from the project root): sbatch slurm/slurm_script_merge_combined_subsets.sh [results folder] [output file]
+#   sbatch slurm/slurm_script_merge_combined_subsets.sh
+#   sbatch slurm/slurm_script_merge_combined_subsets.sh trained_models_log1p merged_results/hpc_combined.csv.gz
 ROOT=${1:-trained_models_log1p}
 OUTPUT=${2:-merged_results/hpc_combined.csv.gz}
 

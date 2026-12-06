@@ -100,6 +100,7 @@ cloudens/
 ├── conf/                         # config.yaml.example (tracked) + your local config.yaml (git-ignored)
 ├── src/                          # source code (see §4)
 │   ├── model_wrappers/           # forecasting models behind one train/predict interface
+│   ├── plotting/                 # figure scripts (plot_figures, plot_fpr, plot_imputation_*)
 │   └── metrics/                  # VUS-PR / range-based metrics
 ├── streamlit_result_visualization/  # results explorer + merging of grid-search results (see §6.6)
 ├── data/                         # git-ignored — populate as described in §3
@@ -107,7 +108,7 @@ cloudens/
 │   └── labels/                   # anomaly window labels (anomaly_windows.csv)
 ├── experimental_results/         # aggregated result CSVs
 ├── figures/                      # generated figures; figures/readme/ holds the figures of this README
-├── slurm_script_*.sh             # Slurm wrappers of the commands of §6 (see §8)
+├── slurm/                        # Slurm wrappers of the commands of §6 (see §8)
 ├── trained_models[_log1p]/       # git-ignored — models, scores and grid-search outputs (see §7)
 └── merged_results/               # git-ignored — merged grid-search tables, ensembles, analyses
 ```
@@ -168,8 +169,9 @@ Each file wraps one forecasting model behind a common train/predict interface. T
 - **`analysis_results.py`** — merges grid-search and computation-time results across models and sliding windows and extracts each model's optimal scoring parameters.
 - **`contribution_analysis.py`** — evidence for the contributions of the paper from a merged grid-search file (per experiment cell, best configuration of every model).
 - **`compare_forecast_baselines.py`** — compares the forecasting errors of the models with naive forecasts (persistence, mean) of the same data.
-- **`plot_figures.py`** — time-series and detected-anomaly figures for a chosen model / subset / window.
-- **`plot_imputation_*.py`** — imputation-strategy figures (zero / mean / median) from a merged grid-search file, e.g. `plot_imputation_heatmap_windows.py merged_results/hpc.csv.gz out.pdf`.
+- **`plotting/plot_figures.py`** — time-series and detected-anomaly figures for a chosen model / subset / window.
+- **`plotting/plot_imputation_*.py`** — imputation-strategy figures (zero / mean / median) from a merged grid-search file, e.g. `python src/plotting/plot_imputation_heatmap_windows.py merged_results/hpc.csv.gz out.pdf`.
+- **`plotting/plot_fpr.py`** — false-positive-rate comparison figure (earlier version of the paper).
 - **`figure_style.py`** — figure sizes and font sizes of the paper, shared by the matplotlib figures and the results explorer.
 - **`generate_latex_data.py`**, **`plotting_module.py`** — LaTeX tables and plotting helpers.
 - **`test_model_implementation.py`** — "overfit-a-single-batch" sanity test of every model wrapper: run with `python src/test_model_implementation.py`.
@@ -234,7 +236,7 @@ The explorer reads a results folder or a merged file and renders the figures of 
 | `time_series_5xx_count_zero_6.5in_anomalies_7_12_15.pdf` | explorer, *Time series* page |
 | `anomaly_periods_5xx_count_zero_w30_per_node_7_12_15.pdf` | explorer, *Time series* page (anomaly periods) |
 | `results_by_window_VUS-PR.pdf`, `results_by_window_AUC-PR.pdf` | explorer, results by window size |
-| `imputation_heatmap_windows_column.pdf` | explorer, imputation heatmap (one-column export); `src/plot_imputation_heatmap_windows.py` for the two-column version |
+| `imputation_heatmap_windows_column.pdf` | explorer, imputation heatmap (one-column export); `src/plotting/plot_imputation_heatmap_windows.py` for the two-column version |
 | `subset_detections_BigST_null_padding_feature_spatial.pdf` | explorer, subset ensembles |
 | `subset_ensembles_detected_vs_reward_fn_normalized_test_global_any+majority.pdf` | explorer, subset ensembles |
 | `deployment_graph_construction_time_and_inference_per_timestamp.pdf` | explorer, deployment costs |
@@ -266,7 +268,7 @@ trained_models_log1p/
 
 ## 8 Running on a Cluster (Slurm)
 
-Slurm scripts at the repo root wrap the commands of §6 (update the partition / GPU flags, `--mail-user` and the virtual-environment path for your cluster):
+Slurm scripts in `slurm/` wrap the commands of §6 (update the partition / GPU flags, `--mail-user` and the virtual-environment path for your cluster). Submit them from the project root, e.g. `sbatch slurm/slurm_script_multiple_training.sh`:
 
 | Script | Runs |
 |---|---|
@@ -279,7 +281,7 @@ Slurm scripts at the repo root wrap the commands of §6 (update the partition / 
 | `slurm_script_convert_scores.sh` | `src/convert_anomaly_scores.py` |
 | `slurm_script_essembles.sh`, `slurm_script_plot.sh`, `slurm_script_latex_tables.sh` | earlier ensembling, FPR figure, LaTeX tables |
 
-`collect_likelihood_scores.sh` gathers the likelihood scores of GRU, ClouDens-A3T\* and ClouDens-BigST-ctx\* into one archive for the *Time series* page of the explorer.
+`slurm/collect_likelihood_scores.sh` (plain `bash`, no Slurm) gathers the likelihood scores of GRU, ClouDens-A3T\* and ClouDens-BigST-ctx\* into one archive for the *Time series* page of the explorer.
 
 ## Notes for Replicability
 
