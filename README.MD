@@ -239,7 +239,7 @@ The explorer reads a results folder or a merged file and renders the figures of 
 | `results_by_window_VUS-PR.pdf`, `results_by_window_AUC-PR.pdf` | explorer, results by window size |
 | `imputation_heatmap_windows_column.pdf` | explorer, imputation heatmap (one-column export); `src/plotting/plot_imputation_heatmap_windows.py` for the two-column version |
 | `subset_detections_BigST_null_padding_feature_spatial.pdf` | explorer, subset ensembles |
-| `subset_ensembles_detected_vs_reward_fn_normalized_test_global_any+majority.pdf` | explorer, subset ensembles |
+| `subset_ensembles_detected_vs_reward_fn_normalized_test_per_node_any+majority.pdf` | explorer, subset ensembles |
 | `deployment_graph_construction_time_and_inference_per_timestamp.pdf` | explorer, deployment costs |
 
 ### 6.7 Sanity-check the model implementations
@@ -317,7 +317,7 @@ done
 sbatch slurm/slurm_script_merge_results.sh trained_models_log1p merged_results/hpc.csv.gz --exclude-combined-subsets
 sbatch slurm/slurm_script_merge_combined_subsets.sh trained_models_log1p merged_results/hpc_combined.csv.gz
 ```
-`hpc.csv.gz` holds every grid-search row (one per model, subset, window, imputation and scoring setting), `hpc_costs.csv` the training / inference times and model sizes of the runs.
+`hpc.csv.gz` holds every grid-search row (one per model, subset, window, imputation and scoring setting); `hpc_combined.csv.gz` the runs on `4xx count`, `5xx count` and the combined `5xx 4xx count`. Next to each merged file, `<merged file>_costs.csv` (e.g. `hpc_combined_costs.csv`) holds the training / inference times and model sizes of its runs.
 
 **5. Ensembles, graph construction times, scores for the time-series figure**
 ```bash
@@ -333,18 +333,20 @@ streamlit run streamlit_result_visualization/results_explorer_app.py
 
 | Result of the paper | Where (explorer page → tab, settings) |
 |---|---|
-| Table of the main results (`tab:graph_improve`) | *Merged file* `hpc.csv.gz` → *Results table* → "Comparison on one configuration": window 30, `5xx count` / `4xx count`, zero imputation, likelihood strategy, percentile thresholds (p = 99.7), setting picked by `reward_fn_normalized` (test); *Download as LaTeX* |
+| Table of the main results (`tab:graph_improve`) | *Merged file* `hpc.csv.gz` → *Results table* → "Comparison on one configuration": window 30, `5xx count` / `4xx count`, zero imputation, likelihood strategy, percentile thresholds (p = 99.7), score normalization `per_node`, top-k mean over all nodes, setting picked by `reward_fn_normalized` (test); *Download as LaTeX* |
 | NAB scores with W, W′ selected without test labels (22.95 / 11.78 / 6.64) | same table, setting picked by `train_valid_reward_fn_normalized` |
 | Fig. VUS-PR by window size (`results_by_window_VUS-PR.pdf`) | *Merged file* `hpc.csv.gz` → *Results table* → "By window size", measure VUS-PR |
 | Fig. feature decomposition (`results_by_window_AUC-PR.pdf`) | *Merged file* `hpc_combined.csv.gz` → *Results table* → "By window size" |
 | Fig. imputation heatmap (`imputation_heatmap_windows_column.pdf`) | *Merged file* `hpc.csv.gz` → *Imputation heatmap*, one-column export |
-| Fig. subset detections, Fig. ensemble sizes vs NAB | *Merged file* `hpc.csv.gz` → *Subset ensembles* (folder `ensemble_subsets_topk_mean_p99.7`, selection *test*) |
-| Fig. graph construction and inference time (EQ3) | *Merged file* `hpc.csv.gz` → *Deployment cost* |
+| Fig. subset detections, Fig. ensemble sizes vs NAB | *Merged file* `hpc.csv.gz` → *Subset ensembles* (folder `ensemble_subsets_topk_mean_p99.7`, selection *test*, score normalization `per_node`, LF · percentile, window 30, models ClouDens-A3T* and ClouDens-BigST-ctx*) |
+| Fig. graph construction and inference time (EQ3) | *Merged file* `hpc_combined.csv.gz` → *Deployment cost* (costs from `hpc_combined_costs.csv`, graph times from `graph_construction/graph_construction_times.csv`) |
 | Fig. test time series, Fig. anomaly periods (#7, #12, #15) | *Time series* page (`data/` and `likelihood_scores/`) |
 | Ground-truth anomaly table (`tab:anomaly_summary`) | `data/labels/anomaly_windows.csv`, test period (§3) |
 | Related-work table, Figs. 1–3 (diagrams) | written by hand / draw.io (§6.6) |
 
 The export buttons save each figure under the file name used in the manuscript (§6.6).
+
+**Score normalization (not stated in the paper).** Every result of the paper (tables, window / imputation / ensemble figures, anomaly periods) uses `score_normalization: per_node`: before the node errors are aggregated into one score per timestamp, the error of each node (and feature) is scaled with the median and IQR of that node's own errors on the training windows without anomalies (`src/utils.py`, `src/model_outputs.py`); the aggregated score is the mean over all nodes (`topk: null`), and the threshold the 99.7th percentile. The grid search also stores `global` (one median / IQR over all nodes), which the paper does not use — filter on `per_node` when comparing with the paper. For example, ClouDens-BigST-ctx* on `5xx count` (w = 30, zero imputation, {W, W′} = {30, 6}) gives the paper's 16.00 / 22.95 (Standard / Low-FN) only with `per_node`.
 
 **7. Exactness.** The random seed is fixed (`modeling.random_seed: 42`, reset before building every model), but GPU training is not bit-wise deterministic: retrained models give slightly different errors, hence possibly different settings selected by the grid search. The conclusions of the paper should hold; individual values can differ in the last digits. The results of the paper come from data scaled after `log1p` of the counts (`data_preparation_pipeline.log_transform: true`, results in `trained_models_log1p/`) and a chronological 80/20 train/validation split of the training period (`train_valid_ratio: 0.8`).
 
@@ -353,6 +355,7 @@ The export buttons save each figure under the file name used in the manuscript (
 - To reproduce the paper, follow §9 with `conf/paper.yaml`.
 - `conf/config.yaml`, `data/`, `trained_models*/` and `merged_results/` are git-ignored — set them up per §2.4 / §3 rather than expecting them from a fresh clone.
 - The NAB results of the paper use, for each model, the Likelihood-Function windows W, W′ with the best test Low-FN NAB score under an identical tuning budget (best achievable performance); the paper also reports a selection on the train + valid splits only, without test labels (`selection: train_valid` in `ensemble_subsets.py`). AUC-PR and VUS-PR are threshold-free.
+- All results of the paper use the `per_node` score normalization (median / IQR of each node on the anomaly-free training windows), top-k = mean over all nodes and p = 99.7 (§9, step 6).
 - Train all models / subsets you intend to ensemble before running the ensemble scripts.
 
 
