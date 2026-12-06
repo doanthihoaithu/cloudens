@@ -1,5 +1,5 @@
 """Window-resolved heatmap: VUS-PR, Standard NAB and Low-FN NAB per model (rows) and imputation x window size
-(columns), for 4xx count and 5xx count. Usage: python plot_imputation_heatmap_windows.py <hpc.csv.gz> <out.pdf>"""
+(columns), for 4xx count and 5xx count. Usage: python src/plotting/plot_imputation_heatmap_windows.py <hpc.csv.gz> <out.pdf>"""
 import sys
 import numpy as np
 import pandas as pd

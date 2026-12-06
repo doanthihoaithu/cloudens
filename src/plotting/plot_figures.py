@@ -9,6 +9,9 @@ import numpy as np
 import pandas as pd
 from omegaconf import DictConfig
 
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))   # src/, for its modules
+
 from analysis_results import text_subset_wrapper_latex, text_subset_wrapper, SCORING_STRATEGY_DISPLAY_FULL_NAME_MAP, \
     MODEL_DISPLAY_NAME_MAP
 from figure_style import AXIS_LABEL_FONT_SIZE, LEGEND_FONT_SIZE, TICK_FONT_SIZE
@@ -1397,7 +1400,7 @@ def plot_detected_anomalies_for_specific_periods(
                     print(f'Saved periods plot to {out_path}')
 
 
-@hydra.main(config_path="../conf", config_name="config.yaml")
+@hydra.main(config_path="../../conf", config_name="config.yaml")
 def main(cfg: DictConfig):
 
     results_dir = results_root_dir(cfg.evaluation.model_save_path, cfg.data_preparation_pipeline.get('log_transform', False))

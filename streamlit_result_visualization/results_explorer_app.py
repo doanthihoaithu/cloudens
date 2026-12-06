@@ -6,7 +6,7 @@ Streamlit explorer of grid-search results, two pages showing the same views:
         python streamlit_result_visualization/grid_results.py trained_models_log1p
     and copied to a PC: no results folder needed;
   • Time series: the mean test time series of a subset with the chosen anomalies annotated
-    (plot_only_time_series of src/plot_figures.py, 6.5 in wide), from the raw data cached under data/massaged/,
+    (plot_only_time_series of src/plotting/plot_figures.py, 6.5 in wide), from the raw data cached under data/massaged/,
     and the scores of the models of likelihood_scores/ around those anomalies
     (plot_detected_anomalies_for_specific_periods).
 See grid_results.py for the folder layout and the merged files.
@@ -2221,7 +2221,7 @@ def render_subset_ensembles(family_scale):
     if not available:
         st.info(f'No ensemble file in `{os.path.relpath(ensemble_dir, PROJECT_ROOT)}/`: write the preview locally with '
                 '`python src/ensemble_subsets.py --select-only`, the exact results on the HPC server with '
-                '`sbatch slurm_script_ensemble_subsets.sh`.')
+                '`sbatch slurm/slurm_script_ensemble_subsets.sh`.')
         return
     source = st.segmented_control('Results', list(available), default=next(iter(available)), required=True,
                                   key='ensemble_source',
@@ -2394,7 +2394,7 @@ def render_subset_ensembles(family_scale):
 
 # ── Imputation heatmap ────────────────────────────────────────────────────────
 # Model x imputation x window size x measure, one heatmap per measure (rows) and subset (columns), as
-# src/plot_imputation_heatmap_windows.py (figures/imputation_heatmap_windows.pdf of the paper)
+# src/plotting/plot_imputation_heatmap_windows.py (figures/imputation_heatmap_windows.pdf of the paper)
 
 THRESHOLD_FREE_COLUMNS = ('test_auc_pr', 'test_vus_pr')   # computed on the scores themselves: no setting to pick
 IMPUTATION_ORDER = ['zero', 'mean', 'median']
@@ -4205,8 +4205,8 @@ DATA_CONFIG_PATH = PROJECT_ROOT / 'conf' / 'config.yaml'   # its data_preparatio
 DEFAULT_TIME_SERIES_SUBSET = 'no_group_5xx_count'
 DEFAULT_FILL_NAN = 'zero'
 DEFAULT_ANNOTATED_ANOMALIES = [7, 12, 15]   # test anomaly ids (as in the paper)
-TIME_SERIES_SIZE_INCHES = (6.5, 2.0)   # as plot_only_time_series(width=6.5) in src/plot_figures.py
-NARROW_FONT_SIZE_INCREASE = 2   # as src/plot_figures.py: points added to the paper's font sizes in its narrow figures
+TIME_SERIES_SIZE_INCHES = (6.5, 2.0)   # as plot_only_time_series(width=6.5) in src/plotting/plot_figures.py
+NARROW_FONT_SIZE_INCREASE = 2   # as src/plotting/plot_figures.py: points added to the paper's font sizes in its narrow figures
 ANNOTATION_FONT_SIZE_INCREASE = 1   # the red 'Anomaly <id>' annotations, over the axis labels
 SOURCE_OF_CODE = {1: 'Issue tracker', 2: 'Instant messenger', 3: 'Test log'}   # anomaly_source of the labels
 RAW_DATA_BATCH_ROWS = 2048   # rows of the raw data averaged at once: the whole table needs ~0.8 GB
@@ -4215,7 +4215,7 @@ RAW_DATA_BATCH_ROWS = 2048   # rows of the raw data averaged at once: the whole 
 @st.cache_data(show_spinner=False)
 def load_test_anomaly_windows(path, mtime, minutes_before, start_date, test_start_date, end_date):
     """Test anomaly windows as IBMDatasetLoader._load_anomaly_windows makes them (naive UTC, starting minutes_before
-    earlier), numbered from 0 as in src/plot_figures.py (row of the labels file minus the 6 before the test period)."""
+    earlier), numbered from 0 as in src/plotting/plot_figures.py (row of the labels file minus the 6 before the test period)."""
     windows = pd.read_csv(path)
     windows['start'] = (pd.to_datetime(windows['anomaly_start'], utc=True).dt.tz_localize(None)
                         - pd.Timedelta(minutes=minutes_before))
@@ -4244,7 +4244,7 @@ def load_test_mean_series(raw_path, mtime, timestamps_path, test_start_date, end
 
 
 def time_series_figure(series, windows, aggregation, annotated):
-    """plot_only_time_series(width=6.5) of src/plot_figures.py: every anomaly window a span colored by its source,
+    """plot_only_time_series(width=6.5) of src/plotting/plot_figures.py: every anomaly window a span colored by its source,
     the anomalies of the ids in annotated pointed at by a red arrow 'Anomaly <id>'."""
     label_size, tick_size, legend_size = (size + NARROW_FONT_SIZE_INCREASE for size in
                                           (AXIS_LABEL_FONT_SIZE, TICK_FONT_SIZE, LEGEND_FONT_SIZE))
@@ -4293,10 +4293,10 @@ def figure_export_buttons(fig, name, key, tight=True):
 # ── Scores around anomalies ───────────────────────────────────────────────────
 # The score files of src/model_outputs.py read without importing it (it needs torch): only the test rows of the
 # columns shown, with a setting per model and strategy set by the user, by default the best one of the
-# grid-search file as plot_detected_anomalies_for_specific_periods in src/plot_figures.py picks it.
+# grid-search file as plot_detected_anomalies_for_specific_periods in src/plotting/plot_figures.py picks it.
 
 DEFAULT_RESULTS_FOLDER = 'trained_models_log1p'   # of the 'Results folder' page
-SCORES_DIR = PROJECT_ROOT / 'likelihood_scores'   # window_*/<subset>/fill_nan_with_*/<model>/, by collect_likelihood_scores.sh
+SCORES_DIR = PROJECT_ROOT / 'likelihood_scores'   # window_*/<subset>/fill_nan_with_*/<model>/, by slurm/collect_likelihood_scores.sh
 SCORE_FILE = re.compile(r'^(?P<model>.+)_anomaly_scores_(?P<normalization>global|per_node)\.(?P<format>parquet|csv)$')
 MEAN_ERROR_COLUMN = 'anomaly_score_postprocessed_by_mean_reconstruction_errors'
 MAHALANOBIS_COLUMN = 'anomaly_score_postprocessed_by_mahalanobis'
@@ -4516,7 +4516,7 @@ def anomaly_period(window, windows, padding):
 
 def periods_figure(series, windows, annotated, panels, ground_truth, strategies, padding, show_error, aggregation):
     """
-    plot_detected_anomalies_for_specific_periods of src/plot_figures.py, 6.5 in wide: one column per annotated
+    plot_detected_anomalies_for_specific_periods of src/plotting/plot_figures.py, 6.5 in wide: one column per annotated
     anomaly (its window ± padding, see anomaly_period); rows: the mean time series, the mean reconstruction errors (show_error), the
     score of each strategy, every model overlaid, its true / false positives marked, and the true positives of a
     ClouDens model that no other model detects.
@@ -4691,7 +4691,7 @@ def merged_page():
 
 def time_series_page():
     """Mean test time series of a subset, the anomalies chosen annotated: plot_only_time_series(width=6.5) of
-    src/plot_figures.py, from the raw data cached by IBMDatasetLoader (no data loader, no results folder)."""
+    src/plotting/plot_figures.py, from the raw data cached by IBMDatasetLoader (no data loader, no results folder)."""
     cfg = OmegaConf.load(DATA_CONFIG_PATH).data_preparation_pipeline
     dates = cfg.train_test_config.experiment_parameters
     test_start_date = pd.Timestamp(dates.test_start_date)
@@ -4750,7 +4750,7 @@ def render_anomaly_periods(series, windows, annotated, subset, fill_nan, aggrega
     if not folders:
         st.info(f'No score files of `{subset}` / `fill_nan_with_{fill_nan}` under '
                 f'`{os.path.relpath(SCORES_DIR, PROJECT_ROOT)}/` (window_*/<subset>/fill_nan_with_*/<model>/, '
-                'gathered on the HPC by `collect_likelihood_scores.sh`).')
+                'gathered on the HPC by `slurm/collect_likelihood_scores.sh`).')
         return
     if not annotated:
         st.info('Pick anomalies in **Annotated anomalies** above: one column per anomaly.')

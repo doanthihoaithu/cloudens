@@ -1,5 +1,5 @@
 """Model x imputation x measure x window size: one panel per model (rows) and measure/subset (columns), x = window
-size, one line per imputation strategy. Usage: python plot_imputation_grid.py <hpc.csv.gz> <out.pdf>"""
+size, one line per imputation strategy. Usage: python src/plotting/plot_imputation_grid.py <hpc.csv.gz> <out.pdf>"""
 import sys
 import pandas as pd
 import matplotlib

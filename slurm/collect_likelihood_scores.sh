@@ -2,7 +2,7 @@
 # Gather the likelihood score files of GRU, ClouDens-A3T* and ClouDens-BigST-ctx* into one folder (same
 # window_*/no_group_5xx_count/fill_nan_with_zero/<model>/ layout as the results root) and pack it as a .tar.gz.
 # Run from the cloudens root on the HPC (login node is fine, it only copies files):
-#   bash collect_likelihood_scores.sh [results_root] [out_name]
+#   bash slurm/collect_likelihood_scores.sh [results_root] [out_name]
 # then on the local machine:
 #   scp <hpc>:<cloudens>/<out_name>.tar.gz . && tar -xzf <out_name>.tar.gz
 set -euo pipefail

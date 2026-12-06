@@ -10,7 +10,7 @@
 #SBATCH --mail-user=thihoaithu.doan@gssi.it   # mail address
 
 # Convert the anomaly score CSVs of a results folder to parquet (scores rounded to 5 decimals), no retraining
-# Usage (from the project root): sbatch slurm_script_convert_scores.sh [results folder]
+# Usage (from the project root): sbatch slurm/slurm_script_convert_scores.sh [results folder]
 ROOT=$(realpath "${1:-trained_models_log1p}")
 
 module load python

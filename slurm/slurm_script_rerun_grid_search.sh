@@ -12,9 +12,9 @@
 
 # Grid search of post-processing strategies (default: mahalanobis) from the saved anomaly scores, without
 # retraining; replaces their rows in the grid-search CSVs. Usage (from the project root):
-#   sbatch slurm_script_rerun_grid_search.sh                                   # mahalanobis, trained_models_log1p
-#   sbatch slurm_script_rerun_grid_search.sh trained_models_log1p --models BigST A3TGCN
-#   sbatch slurm_script_rerun_grid_search.sh trained_models_log1p --recompute-mahalanobis   # new Mahalanobis settings
+#   sbatch slurm/slurm_script_rerun_grid_search.sh                                   # mahalanobis, trained_models_log1p
+#   sbatch slurm/slurm_script_rerun_grid_search.sh trained_models_log1p --models BigST A3TGCN
+#   sbatch slurm/slurm_script_rerun_grid_search.sh trained_models_log1p --recompute-mahalanobis   # new Mahalanobis settings
 ROOT=${1:-trained_models_log1p}
 shift
 

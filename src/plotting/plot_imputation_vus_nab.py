@@ -1,6 +1,6 @@
 """VUS-PR across window sizes for zero / mean / median imputation on 4xx count and 5xx count.
 Same models, colors and line styles as Fig. 6 (results_by_window_VUS-PR.pdf).
-Usage: python plot_imputation.py <hpc.csv.gz> <out.pdf>"""
+Usage: python src/plotting/plot_imputation_vus_nab.py <hpc.csv.gz> <out.pdf>"""
 import sys
 import pandas as pd
 import matplotlib
