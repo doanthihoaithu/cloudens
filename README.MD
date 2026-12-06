@@ -2,10 +2,11 @@
 
 [![TNSM](https://img.shields.io/badge/IEEE%20TNSM-accepted-brightgreen.svg)](https://www.comsoc.org/publications/journals/ieee-tnsm)
 [![arXiv](https://img.shields.io/badge/arXiv-2607.18127-b31b1b.svg)](https://arxiv.org/abs/2607.18127)
+[![paper PDF](https://img.shields.io/badge/paper-PDF-red.svg)](paper/ClouDens_TNSM2026.pdf)
 [![dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.5281%2Fzenodo.14062900-blue.svg)](https://doi.org/10.5281/zenodo.14062900)
 ![python](https://img.shields.io/badge/python-3.12.2-blue.svg)
 
-This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, accepted for publication in **IEEE Transactions on Network and Service Management (TNSM)**.
+This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, accepted for publication in **IEEE Transactions on Network and Service Management (TNSM)**. The accepted manuscript is in [`paper/ClouDens_TNSM2026.pdf`](paper/ClouDens_TNSM2026.pdf).
 
 ClouDens is an ensemble-based anomaly detection framework built on spatio-temporal graph neural networks (ST-GNNs), with features tailored for large-scale cloud telemetry. This repository includes scripts for every step of the pipeline — data pre-processing, model training, anomaly scoring, ensembling, and evaluation/plotting — configured end-to-end with [Hydra](https://github.com/facebookresearch/hydra) so experiments can be reproduced or swept from the command line.
 
@@ -96,6 +97,7 @@ cp conf/config.yaml.example conf/config.yaml   # or conf/paper.yaml: the setting
 ```plaintext
 cloudens/
 ├── conf/                         # config.yaml.example (tracked) + your local config.yaml (git-ignored)
+├── paper/                        # accepted manuscript (PDF)
 ├── src/                          # source code (see §4)
 │   ├── model_wrappers/           # forecasting models behind one train/predict interface
 │   ├── plotting/                 # figure scripts (plot_figures, plot_fpr, plot_imputation_*)
