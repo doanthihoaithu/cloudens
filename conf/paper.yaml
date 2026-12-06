@@ -1,0 +1,187 @@
+# Settings of the experiments of the paper (IEEE TNSM). To reproduce them (README, "Reproducing the paper"):
+#   cp conf/paper.yaml conf/config.yaml
+# Same structure and comments as conf/config.yaml.example; only the values below differ from it.
+
+defaults:
+  - override hydra/hydra_logging: none   # no Hydra logging of its own (or: colorlog)
+  - override hydra/job_logging: none     # no job log file (or: colorlog)
+
+hydra:
+  job:
+    chdir: true   # Hydra changes into the run directory below
+  run:
+    dir: .        # run directory = the current directory (no outputs/<date>/ folders)
+
+modeling:
+  random_seed: 42   # seed of Python / NumPy / PyTorch / TensorFlow, reset before building every model
+
+supported_models: ['GRU', 'A3TGCN']             # models merged by src/analysis_results.py
+supported_sliding_windows: [6, 12, 18, 24, 30]  # sliding windows merged by src/analysis_results.py and run_ensemble_approach_new.py
+graph_models: ['A3TGCN', 'GDN', 'GST_PRO', 'STGformer', 'MAGE', 'BigST']  # models using the graph; the only ones null_padding_feature / null_padding_target apply to
+
+# ---------------------------------------------------------------------------------------------------------
+# Training and scoring of one model on one subset (src/run_training_single_model.py)
+# ---------------------------------------------------------------------------------------------------------
+evaluation:
+  use_model: 'BigST'          # model to train: 'GRU', 'AnomalyTransformer', 'A3TGCN', 'BigST', 'STGformer', 'MAGE', 'GDN', 'TranAD', 'OmniAnomaly', 'USAD', 'MTAD_GAT', 'GST_PRO', 'STformer'
+  retrain: false              # true: train again even if a saved model exists
+  retest: false               # true: predict again with a saved model (also done whenever the model is trained)
+  slide_win: 30               # sliding window (timestamps) of the model inputs; the paper uses 30 (main setting) and 6-30
+  fill_nan: 'zero'            # imputation of inactive values: 'zero', 'mean' or 'median'
+  null_padding_feature: true  # sparsity indicator: adds a binary "no activity" feature to every node (graph models only)
+  null_padding_target: false  # also forecast the sparsity indicator (graph models only)
+  train_batch_size: 16        # training batch size
+  epochs: 30                  # training epochs
+  model_save_path: "trained_models/"   # results root; "_log1p" is appended when data_preparation_pipeline.log_transform is true
+
+  # Anomaly scores from the forecasting errors
+  post_processing_strategies: ['likelihood', 'likelihood_mahalanobis', 'mean_reconstruction_errors']  # scoring strategies of the grid search: 'likelihood', 'likelihood_mahalanobis', 'mahalanobis', 'mean_reconstruction_errors'
+  score_normalizations: ['per_node', 'global']  # error normalization before top-k: 'per_node' (median/IQR per node) or 'global' (one median/IQR); training runs each, the analysis scripts use the first
+  topks: [1, 2, 3, 4, 5, null]  # number of largest node errors averaged per timestamp; null = mean over all nodes
+  top_k_contribution: 5         # number of most contributing nodes saved per anomalous timestamp
+  long_windows: [30, 40, 50, 60, 70]   # Likelihood Function: long window W (timestamps)
+  short_windows: [2, 3, 4, 5, 6]       # Likelihood Function: short window W' (timestamps)
+
+  # Mahalanobis distance of the error vectors ('mahalanobis', 'likelihood_mahalanobis')
+  mahalanobis_reference: 'train_valid'   # split the mean / covariance are fitted on: 'train', 'valid', 'train_valid' (clean windows of both) or 'test'
+  mahalanobis_covariance: 'ledoit_wolf'  # covariance estimator: 'empirical', 'ledoit_wolf' (shrinkage) or 'pca' (Hotelling T² + SPE/Q)
+  mahalanobis_min_variance: 1e-6         # dimensions whose reference variance is <= this are dropped before fitting
+  mahalanobis_pca_variance: 0.95         # 'pca' only: share of variance kept in the principal subspace
+  mahalanobis_pca_quantile: 0.99         # 'pca' only: quantile of T² / Q on the reference errors used to scale them
+
+  # Thresholds of the grid search
+  anomaly_thresholds: [0.998, 0.9985, 0.999, 0.9997, 0.99975, 0.9998]   # 'absolute' likelihood thresholds (likelihood > value, past scores only)
+  distribution_anomaly_thresholds: [99.5, 99.6, 99.7, 99.8, 99.9]       # 'percentile' thresholds: percentiles of the scores of the split (the paper uses 99.7)
+  likelihood_threshold_mode: ['absolute', 'percentile']   # likelihood strategies: 'absolute' (anomaly_thresholds), 'percentile' (distribution_anomaly_thresholds) or both
+  score_threshold_mode: ['absolute', 'percentile']        # mahalanobis / mean_reconstruction_errors: 'absolute' (best-F1 thresholds on train_valid, no test label), 'percentile' or both
+  score_absolute_num_thresholds: 5   # score_threshold_mode 'absolute': number of thresholds with the highest F1 on train_valid
+  score_absolute_min_gap: 0.1        # ... at least this share apart in the number of timestamps they flag (0 = the k highest)
+
+  # Earlier ensembling scripts (src/run_ensemble_approach.py, src/run_ensemble_approach_new.py)
+  ensembles:
+    combination_mode: 'manual'   # 'auto': every combination of auto_combination; 'manual': the subsets of manual_combination
+    auto_combination:
+      num_selection: 7                          # largest number of subsets in a combination
+      http_codes: ['5xx', '4xx']                # HTTP status-code groups of the candidate subsets
+      aggregations: ['count', 'avg', 'min', 'max']  # aggregations of the candidate subsets
+    manual_combination:
+      http_codes: ['5xx', '4xx']   # HTTP status-code groups of the ensembled subsets
+      aggregations: ['count', 'avg']   # aggregations of the ensembled subsets
+
+# ---------------------------------------------------------------------------------------------------------
+# Data preparation (src/ibm_dataset_loader.py, src/run_preprocessing.py)
+# ---------------------------------------------------------------------------------------------------------
+data_preparation_pipeline:
+  grouping_mode: 'no_group'      # prefix of the subset names (no_group_<http_code>_<aggregation>)
+  multiple_preprocessing: true   # run_preprocessing.py: true = every subset of feature_subsets; false = the subset of features_prep.filter
+  reset_saved_data: false        # true: extract the subsets again even if saved under data/massaged/extracted/
+  slide_win: ${evaluation.slide_win}                       # sliding window (same as evaluation)
+  null_padding_target: ${evaluation.null_padding_target}   # (same as evaluation)
+  null_padding_feature: ${evaluation.null_padding_feature} # (same as evaluation)
+  fill_nan: ${evaluation.fill_nan}                         # imputation (same as evaluation)
+  log_transform: true      # log1p of the counts before min-max scaling; results go to <model_save_path>_log1p/
+  train_valid_ratio: 0.8   # chronological share of the training period used for training; the rest is validation
+  feature_subsets:         # subsets extracted by run_preprocessing.py when multiple_preprocessing is true
+    http_codes: ['5xx', '4xx']                    # HTTP status-code groups: the eight subsets of the paper
+    aggregations: ['count', 'avg', 'min', 'max']  # aggregations: count, avg, min, max
+  features_prep:
+    filter:                # the single subset used for training / plotting
+      http_codes: ['5xx']        # HTTP status-code groups: 1xx, 2xx, 3xx, 4xx, 5xx (several = a combined subset, e.g. ['5xx', '4xx'])
+      aggregations: ['count']    # aggregations: count, avg, min, max
+
+  ground_truth_labels:
+    path: "data/labels/"             # folder of the anomaly labels
+    filename: "anomaly_windows.csv"  # anomaly windows (Zenodo 10.5281/zenodo.14062900)
+
+  input_file:
+    path: "data/massaged/"                # folder of the input data (extracted subsets go to its extracted/)
+    filename: "pivoted_data_all.parquet"  # pivoted telemetry (Zenodo 10.5281/zenodo.14062900)
+
+  train_test_config:
+    anomaly_window:
+      minutes_before: 20   # an anomaly window starts this many minutes before the reported anomaly start
+    experiment_parameters:
+      start_date: '2024-01-26'       # first day of the training period
+      train_end_date: '2024-02-29'   # last day of the training period (train + valid)
+      test_start_date: '2024-03-01'  # first day of the test period
+      end_date: '2024-05-31'         # last day of the test period
+
+# ---------------------------------------------------------------------------------------------------------
+# Figures and tables (src/plotting/plot_fpr.py, src/generate_latex_data.py, src/analysis_results.py)
+# ---------------------------------------------------------------------------------------------------------
+plotting:
+  use_existing_file: false             # analysis_results.py: reuse the merged computation-time CSV if it exists
+  output_dir: 'plot_results'           # output folder of the figures / LaTeX tables (window_<w>/ inside)
+  slide_win: ${evaluation.slide_win}   # sliding window of the results plotted
+  model_save_path: "trained_models/"   # results root read ("_log1p" appended with log_transform)
+  false_discovery_rate:                # plot_fpr.py
+    models: ['GRU', 'A3TGCN']          # models compared
+    subsets:
+      http_codes: ['5xx', '4xx']                    # HTTP status-code groups of the subsets compared
+      aggregations: ['count', 'avg', 'min', 'max']  # aggregations of the subsets compared
+  null_padding_features: ${multiple_evaluation.null_padding_feature}   # sparsity-indicator options compared
+  fill_nan_values: ['zero', 'mean', 'median']   # imputations compared
+  nab_profiles: ['standard', 'low_fn']          # NAB profiles plotted
+
+# ---------------------------------------------------------------------------------------------------------
+# Sweep of src/run_training_multiple_models.py: every combination below, trained and scored as above
+# ---------------------------------------------------------------------------------------------------------
+multiple_evaluation:
+  models: ['GRU', 'AnomalyTransformer', 'A3TGCN', 'BigST']   # models of the paper (BigST: run again with model_configs.BigST.use_spatial=false)
+  slide_wins: ${supported_sliding_windows}                   # sliding windows
+  subsets:
+    http_codes: ['5xx', '4xx']                    # HTTP status-code groups
+    aggregations: ['count', 'avg', 'min', 'max']  # aggregations
+  fill_nan_values: ['zero', 'mean', 'median']     # imputations
+  null_padding_feature: [true, false]             # sparsity indicator on / off (graph models only)
+  null_padding_target: [false]                    # forecast of the sparsity indicator on / off (graph models only)
+
+# ---------------------------------------------------------------------------------------------------------
+# Per-model settings (sliding window, imputation and sparsity indicator come from evaluation)
+# ---------------------------------------------------------------------------------------------------------
+model_configs:
+  GRU:
+    model_filename: 'GRU_autoencoder.h5'   # checkpoint file name in the results folder
+    hidden_units: 64       # units of every GRU layer
+    layer_dim: 3           # number of stacked GRU layers
+    dropout: 0.0           # between GRU layers only, so no effect when layer_dim == 1
+    learning_rate: 0.001   # Adam learning rate
+  AnomalyTransformer:
+    model_filename: 'AnomalyTransformer_model.pt'   # checkpoint file name
+    score_mode: 'forecast'   # anomaly score: 'forecast' (forecasting errors, as in the paper; results in AnomalyTransformer/) or 'association' (AnomalyTransformer_association/)
+    score_temperature: 1.0   # τ in Softmax(-AssocDisc * τ), score_mode 'association' only
+  A3TGCN:
+    model_filename: 'A3TGCN_autoencoder.pt'   # checkpoint file name
+  BigST:
+    model_filename: 'BigST_model.pt'   # checkpoint file name
+    # Official defaults (Han et al., PVLDB 2024)
+    hid_dim: 32               # hidden dimension
+    node_dim: 32              # node-embedding dimension
+    num_layers: 3             # linearized spatial-convolution layers
+    tau: 0.25                 # temperature of the random-feature kernel
+    random_feature_dim: 64    # number of random features
+    use_spatial: true         # spatial regularizer on the operational-context graph (BigST-ctx, results in BigST_..._spatial/); false = learned graph only
+  STGformer:
+    model_filename: 'STGformer_model.pt'   # checkpoint file name
+    temporal_kernel_size: ${evaluation.slide_win}   # graphs averaged over this many steps: 1 = one graph per step, slide_win = one shared graph (results in STGformer_pool<k>/ when > 1)
+  MAGE:
+    model_filename: 'MAGE_model.pt'   # checkpoint file name
+    # Official defaults (Ma et al., NeurIPS 2025)
+    model_dim: 128     # model dimension
+    num_experts: 16    # adaptive graph experts
+    graph_dim: 32      # graph-embedding dimension
+    topk: 4            # experts selected per node
+  GDN:
+    model_filename: 'GDN_model.pt'   # checkpoint file name
+  TranAD:
+    model_filename: 'TranAD_model.pt'   # checkpoint file name
+  OmniAnomaly:
+    model_filename: 'OmniAnomaly_model.pt'   # checkpoint file name
+  USAD:
+    model_filename: 'USAD_model.pt'   # checkpoint file name
+  MTAD_GAT:
+    model_filename: 'MTAD_GAT_model.pt'   # checkpoint file name
+  GST_PRO:
+    model_filename: 'GST_PRO_model.pt'   # checkpoint file name
+  STformer:
+    model_filename: 'STformer_model.pt'   # checkpoint file name
