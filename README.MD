@@ -83,14 +83,13 @@ python -m venv venv
 ### 2.3 Install Dependencies
 ```bash
 pip install -r requirements.txt
-pip install streamlit altair vl-convert-python   # results explorer (§6.6) only
 ```
-Key dependencies: `torch`, `torch_geometric`, `torch-geometric-temporal` (STGNN models), `tensorflow`/`keras` (GRU baseline), `hydra-core`/`omegaconf` (configuration), `pandas`/`pyarrow`/`fastparquet` (data I/O), `scikit-learn`/`scipy` (scaling, Mahalanobis distance), `matplotlib` (figures).
+Key dependencies: `torch`, `torch_geometric`, `torch-geometric-temporal` (STGNN models), `tensorflow`/`keras` (GRU baseline), `hydra-core`/`omegaconf` (configuration), `pandas`/`pyarrow`/`fastparquet` (data I/O), `scikit-learn`/`scipy` (scaling, Mahalanobis distance), `matplotlib` (figures), `streamlit`/`altair`/`vl-convert-python` (results explorer and its PDF / PNG exports).
 
 ### 2.4 Create Your Local Config
 `conf/config.yaml` is git-ignored (it's the file you'll edit for your own runs). Seed it from the tracked example:
 ```bash
-cp conf/config.yaml.example conf/config.yaml
+cp conf/config.yaml.example conf/config.yaml   # or conf/paper.yaml: the settings of the paper (§9)
 ```
 
 ### 2.5 Directory Structure
@@ -105,7 +104,7 @@ cloudens/
 ├── data/                         # git-ignored — populate as described in §3
 │   ├── massaged/                 # pivoted input data (pivoted_data_all.parquet), extracted subsets
 │   └── labels/                   # anomaly window labels (anomaly_windows.csv)
-├── experimental_results/         # aggregated result CSVs
+├── experimental_results/         # result CSVs of an earlier version of the paper (not used by the current one)
 ├── figures/                      # generated figures; figures/readme/ holds the figures of this README
 ├── slurm/                        # Slurm wrappers of the commands of §6 (see §8)
 ├── trained_models[_log1p]/       # git-ignored — models, scores and grid-search outputs (see §7)
@@ -282,8 +281,73 @@ Slurm scripts in `slurm/` wrap the commands of §6 (update the partition / GPU f
 
 `slurm/collect_likelihood_scores.sh` (plain `bash`, no Slurm) gathers the likelihood scores of GRU, ClouDens-A3T\* and ClouDens-BigST-ctx\* into one archive for the *Time series* page of the explorer.
 
+## 9 Reproducing the Paper
+
+The settings of the paper are in `conf/paper.yaml`. Every step below runs from the project root; steps 1–5 on a GPU cluster (§8), steps 6–7 on any machine with the merged files.
+
+**1. Configuration and data**
+```bash
+cp conf/paper.yaml conf/config.yaml      # settings of the paper
+# download the dataset into data/ (§3)
+python src/run_preprocessing.py          # extracts the eight subsets {5xx, 4xx} × {count, avg, min, max}
+```
+
+**2. Training and scoring sweep** (GRU, Anomaly Transformer, A3T-GCN, BigST-ctx × windows 6–30 × eight subsets × zero / mean / median imputation × sparsity indicator on / off; then plain BigST)
+```bash
+sbatch slurm/slurm_script_multiple_training.sh
+sbatch slurm/slurm_script_multiple_training.sh 'multiple_evaluation.models=[BigST]' model_configs.BigST.use_spatial=false
+```
+Results go to `trained_models_log1p/`, the status of every combination to `trained_models_log1p/multiple_training_runs.csv`; a model already saved is loaded instead of trained again (`evaluation.retrain: false`), so an interrupted sweep can be submitted again.
+
+**3. Combined `5xx 4xx count` subset** (feature-decomposition ablation, EQ2): one job per model, window and sparsity-indicator option, e.g.
+```bash
+for w in 6 12 18 24 30; do
+  sbatch slurm/slurm_script_train_combined_subset.sh GRU $w zero false count
+  sbatch slurm/slurm_script_train_combined_subset.sh AnomalyTransformer $w zero false count
+  sbatch slurm/slurm_script_train_combined_subset.sh A3TGCN $w zero true count
+  sbatch slurm/slurm_script_train_combined_subset.sh BigST $w zero true count model_configs.BigST.use_spatial=true
+done
+```
+
+**4. Merge the results**
+```bash
+sbatch slurm/slurm_script_merge_results.sh trained_models_log1p merged_results/hpc.csv.gz --exclude-combined-subsets
+sbatch slurm/slurm_script_merge_combined_subsets.sh trained_models_log1p merged_results/hpc_combined.csv.gz
+```
+`hpc.csv.gz` holds every grid-search row (one per model, subset, window, imputation and scoring setting), `hpc_costs.csv` the training / inference times and model sizes of the runs.
+
+**5. Ensembles, graph construction times, scores for the time-series figure**
+```bash
+sbatch slurm/slurm_script_ensemble_subsets.sh --fixed-topk mean --fixed-percentile 99.7   # -> merged_results/ensemble_subsets_topk_mean_p99.7/
+python src/time_graph_construction.py                                                     # -> merged_results/graph_construction/
+bash slurm/collect_likelihood_scores.sh trained_models_log1p likelihood_scores           # -> likelihood_scores.tar.gz (extract on the analysis machine)
+```
+
+**6. Tables and figures** — copy `merged_results/`, `likelihood_scores/` and `data/` to the analysis machine and run the explorer (§6.6):
+```bash
+streamlit run streamlit_result_visualization/results_explorer_app.py
+```
+
+| Result of the paper | Where (explorer page → tab, settings) |
+|---|---|
+| Table of the main results (`tab:graph_improve`) | *Merged file* `hpc.csv.gz` → *Results table* → "Comparison on one configuration": window 30, `5xx count` / `4xx count`, zero imputation, likelihood strategy, percentile thresholds (p = 99.7), setting picked by `reward_fn_normalized` (test); *Download as LaTeX* |
+| NAB scores with W, W′ selected without test labels (22.95 / 11.78 / 6.64) | same table, setting picked by `train_valid_reward_fn_normalized` |
+| Fig. VUS-PR by window size (`results_by_window_VUS-PR.pdf`) | *Merged file* `hpc.csv.gz` → *Results table* → "By window size", measure VUS-PR |
+| Fig. feature decomposition (`results_by_window_AUC-PR.pdf`) | *Merged file* `hpc_combined.csv.gz` → *Results table* → "By window size" |
+| Fig. imputation heatmap (`imputation_heatmap_windows_column.pdf`) | *Merged file* `hpc.csv.gz` → *Imputation heatmap*, one-column export |
+| Fig. subset detections, Fig. ensemble sizes vs NAB | *Merged file* `hpc.csv.gz` → *Subset ensembles* (folder `ensemble_subsets_topk_mean_p99.7`, selection *test*) |
+| Fig. graph construction and inference time (EQ3) | *Merged file* `hpc.csv.gz` → *Deployment cost* |
+| Fig. test time series, Fig. anomaly periods (#7, #12, #15) | *Time series* page (`data/` and `likelihood_scores/`) |
+| Ground-truth anomaly table (`tab:anomaly_summary`) | `data/labels/anomaly_windows.csv`, test period (§3) |
+| Related-work table, Figs. 1–3 (diagrams) | written by hand / draw.io (§6.6) |
+
+The export buttons save each figure under the file name used in the manuscript (§6.6).
+
+**7. Exactness.** The random seed is fixed (`modeling.random_seed: 42`, reset before building every model), but GPU training is not bit-wise deterministic: retrained models give slightly different errors, hence possibly different settings selected by the grid search. The conclusions of the paper should hold; individual values can differ in the last digits. The results of the paper come from data scaled after `log1p` of the counts (`data_preparation_pipeline.log_transform: true`, results in `trained_models_log1p/`) and a chronological 80/20 train/validation split of the training period (`train_valid_ratio: 0.8`).
+
 ## Notes for Replicability
 
+- To reproduce the paper, follow §9 with `conf/paper.yaml`.
 - `conf/config.yaml`, `data/`, `trained_models*/` and `merged_results/` are git-ignored — set them up per §2.4 / §3 rather than expecting them from a fresh clone.
 - The NAB results of the paper use, for each model, the Likelihood-Function windows W, W′ with the best test Low-FN NAB score under an identical tuning budget (best achievable performance); the paper also reports a selection on the train + valid splits only, without test labels (`selection: train_valid` in `ensemble_subsets.py`). AUC-PR and VUS-PR are threshold-free.
 - Train all models / subsets you intend to ensemble before running the ensemble scripts.
