@@ -329,7 +329,7 @@ bash slurm/collect_likelihood_scores.sh trained_models_log1p likelihood_scores  
 
 **6. Tables and figures** — copy `merged_results/`, `likelihood_scores/` and `data/` to the analysis machine and run the explorer (§6.6).
 
-*Without retraining:* the result files of steps 4–5 (merged tables, ensembles, graph construction times, likelihood scores) are packed by `python src/pack_results.py` into `cloudens_results.tar.gz` (~515 MB, with `RESULTS_README.md` and `SHA256SUMS`); extract it in the project root and skip steps 1–5 (the time-series page still needs the dataset, §3, preprocessed with `python src/run_preprocessing.py`). `--trim` leaves out the `global` score files, `--check` lists the files only.
+*Without retraining:* the result files of steps 4–5 (merged tables, ensembles, graph construction times, likelihood scores) are in `cloudens_results.tar.gz` (~515 MB, with `RESULTS_README.md` and `SHA256SUMS`), attached to the release [v1.0-tnsm](https://github.com/doanthihoaithu/cloudens/releases/tag/v1.0-tnsm) (packed by `python src/pack_results.py`); download it into the project root, check it with `sha256sum -c cloudens_results.tar.gz.sha256`, extract it there and skip steps 1–5 (the time-series page still needs the dataset, §3, preprocessed with `python src/run_preprocessing.py`). `--trim` leaves out the `global` score files, `--check` lists the files only.
 
 ```bash
 streamlit run streamlit_result_visualization/results_explorer_app.py
