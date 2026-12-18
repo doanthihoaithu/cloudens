@@ -1,13 +1,13 @@
 # ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring
 
-[![TNSM](https://img.shields.io/badge/IEEE%20TNSM-accepted-brightgreen.svg)](https://www.comsoc.org/publications/journals/ieee-tnsm)
+[![TNSM](https://img.shields.io/badge/IEEE%20TNSM-published-brightgreen.svg)](https://doi.org/10.1109/TNSM.2026.3761553)
 [![arXiv](https://img.shields.io/badge/arXiv-2607.18127-b31b1b.svg)](https://arxiv.org/abs/2607.18127)
-[![paper PDF](https://img.shields.io/badge/paper-PDF-red.svg)](paper/ClouDens_TNSM2026.pdf)
+[![paper PDF](https://img.shields.io/badge/paper-PDF-red.svg)](paper/cloudens_with_licensed.pdf)
 [![dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.5281%2Fzenodo.14062900-blue.svg)](https://doi.org/10.5281/zenodo.14062900)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, accepted for publication in **IEEE Transactions on Network and Service Management (TNSM)**. The accepted manuscript is in [`paper/ClouDens_TNSM2026.pdf`](paper/ClouDens_TNSM2026.pdf).
+This repository contains the official implementation and replication package for our paper **"ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"**, published in **IEEE Transactions on Network and Service Management (TNSM)**, vol. 24, pp. 741–757, 2027 ([doi:10.1109/TNSM.2026.3761553](https://doi.org/10.1109/TNSM.2026.3761553)). The accepted manuscript is in [`paper/cloudens_with_licensed.pdf`](paper/cloudens_with_licensed.pdf).
 
 ClouDens is an ensemble-based anomaly detection framework built on spatio-temporal graph neural networks (ST-GNNs), with features tailored for large-scale cloud telemetry. This repository includes scripts for every step of the pipeline — data pre-processing, model training, anomaly scoring, ensembling, and evaluation/plotting — configured end-to-end with [Hydra](https://github.com/facebookresearch/hydra) so experiments can be reproduced or swept from the command line.
 
@@ -369,15 +369,20 @@ The code is released under the [MIT License](LICENSE). The IBM Cloud Telemetry D
 
 ## Citation
 
-If you use ClouDens or this replication package in your research, please cite our paper (accepted at IEEE TNSM); GitHub's *Cite this repository* button gives the same entry from [`CITATION.cff`](CITATION.cff):
+If you use ClouDens or this replication package in your research, please cite our paper in IEEE TNSM ([doi:10.1109/TNSM.2026.3761553](https://doi.org/10.1109/TNSM.2026.3761553)); GitHub's *Cite this repository* button gives the same entry from [`CITATION.cff`](CITATION.cff):
 
 ```bibtex
-@article{doan2026cloudens,
-      title={ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring},
-      author={Thu T. H. Doan and Mohammad Saiful Islam and Andriy Miranskyy and Ngoc-Thanh Nguyen and Rogardt Heldal and Patrizio Pelliccione},
-      journal={IEEE Transactions on Network and Service Management},
-      year={2026},
-      note={Accepted, to appear}
+@article{Doan_2027,
+   title={ClouDens: Operational Context-Aware Anomaly Detection for Large-Scale Cloud System Monitoring},
+   volume={24},
+   ISSN={2373-7379},
+   url={http://dx.doi.org/10.1109/TNSM.2026.3761553},
+   DOI={10.1109/tnsm.2026.3761553},
+   journal={IEEE Transactions on Network and Service Management},
+   publisher={Institute of Electrical and Electronics Engineers (IEEE)},
+   author={Doan, Thu T. H. and Islam, Mohammad Saiful and Miranskyy, Andriy and Nguyen, Ngoc-Thanh and Heldal, Rogardt and Pelliccione, Patrizio},
+   year={2027},
+   pages={741--757}
 }
 ```
 

@@ -25,13 +25,22 @@ authors: &authors
     given-names: Patrizio
 preferred-citation:
   type: article
-  title: "ClouDens: Operational Context-Aware Anomaly Detection for Large-scale Cloud System Monitoring"
+  title: "ClouDens: Operational Context-Aware Anomaly Detection for Large-Scale Cloud System Monitoring"
   authors: *authors
   journal: "IEEE Transactions on Network and Service Management"
-  year: 2026
-  notes: "Accepted, to appear. Preprint: arXiv:2607.18127"
-  url: "https://arxiv.org/abs/2607.18127"
+  publisher:
+    name: "Institute of Electrical and Electronics Engineers (IEEE)"
+  issn: "2373-7379"
+  volume: 24
+  start: 741
+  end: 757
+  year: 2027
+  doi: "10.1109/TNSM.2026.3761553"
+  url: "https://doi.org/10.1109/TNSM.2026.3761553"
 identifiers:
+  - type: doi
+    value: "10.1109/TNSM.2026.3761553"
+    description: "IEEE TNSM article"
   - type: url
     value: "https://arxiv.org/abs/2607.18127"
     description: "arXiv preprint"
